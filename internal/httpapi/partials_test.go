@@ -3015,6 +3015,92 @@ var (
 // configuring no remote control is, and what an adopted session is, so a card
 // that shows a mode only when it is the interesting one would leave the ordinary
 // operator reading a card that says nothing about the thing the toggle changes.
+// TestModeSwitchOf is the card's own half of whether the remote-control
+// button is drawn: the manager's answer, withheld only for a card with no page
+// token or a session the supervisor gave up on.
+func TestModeSwitchOf(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.August, 7, 12, 0, 0, 0, time.UTC)
+	running := session.Session{ID: strings.Repeat("c", 32), State: session.StateRunning, CreatedAt: now.Add(-time.Hour), LastActivity: now}
+	failed := running
+	failed.State = session.StateFailed
+
+	for _, tc := range []struct {
+		name    string
+		live    session.Session
+		token   string
+		offered session.Mode
+		want    session.Mode
+	}{
+		{name: "manager offers remote", live: running, token: testCardToken, offered: session.ModeRemote, want: session.ModeRemote},
+		{name: "manager offers local", live: running, token: testCardToken, offered: session.ModeLocal, want: session.ModeLocal},
+		{name: "manager offers nothing", live: running, token: testCardToken, offered: "", want: ""},
+		{name: "no token", live: running, token: "", offered: session.ModeRemote, want: ""},
+		{name: "failed", live: failed, token: testCardToken, offered: session.ModeRemote, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := modeSwitchOf(tc.live, now, tc.token, tc.offered); got != tc.want {
+				t.Errorf("modeSwitchOf = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestTheCardsModeFormCarriesWhatTheRouteRequires holds the card's
+// remote-control button to the route: address, post method, token, the
+// confirming step, and a mode the route accepts. A card with no ModeSwitch
+// renders no such form.
+func TestTheCardsModeFormCarriesWhatTheRouteRequires(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		mode  session.Mode
+		label string
+	}{
+		{mode: session.ModeRemote, label: "Turn on remote control"},
+		{mode: session.ModeLocal, label: "Turn off remote control"},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			t.Parallel()
+
+			card := actionableCard()
+			card.ModeSwitch = tc.mode
+			got := renderComponent(t, "session-card", card)
+
+			target := strings.Replace(strings.TrimPrefix(patternDashboardMode, "POST "), "{"+pathValueID+"}", card.ID, 1)
+			attributes, contents, ok := formPostingTo(cardForm.FindAllStringSubmatch(got, -1), target)
+			if !ok {
+				t.Fatalf("no form on the card posts to %q:\n%s", target, got)
+			}
+			if !strings.Contains(strings.ToLower(attributes), `method="post"`) {
+				t.Errorf("the mode form declares no post method (<form%s>)", attributes)
+			}
+			token := hiddenTokenField.FindStringSubmatch(contents)
+			if token == nil || token[1] != card.PageToken {
+				t.Errorf("the mode form does not carry the card's page token:\n%s", contents)
+			}
+			if !strings.Contains(contents, `<input type="hidden" name="`+fieldConfirm+`" value="`+confirmYes+`">`) {
+				t.Errorf("the mode form skips the confirming step, so the route refuses it:\n%s", contents)
+			}
+			if !strings.Contains(contents, `<input type="hidden" name="`+fieldMode+`" value="`+string(tc.mode)+`">`) {
+				t.Errorf("the mode form does not post mode=%s:\n%s", tc.mode, contents)
+			}
+			if _, offered := offersMode(string(tc.mode)); !offered {
+				t.Errorf("the card posts mode %q, which the route refuses", tc.mode)
+			}
+			if !strings.Contains(contents, tc.label) {
+				t.Errorf("the mode button does not read %q:\n%s", tc.label, contents)
+			}
+		})
+	}
+
+	if got := renderComponent(t, "session-card", actionableCard()); strings.Contains(got, "/mode\"") {
+		t.Errorf("a card with no ModeSwitch still offers the remote-control button:\n%s", got)
+	}
+}
+
 func TestCardShowsMode(t *testing.T) {
 	t.Parallel()
 
@@ -3038,7 +3124,7 @@ func TestCardShowsMode(t *testing.T) {
 				StartCommand: tc.start,
 				CreatedAt:    now.Add(-time.Hour),
 				LastActivity: now,
-			}, now, testCardToken, remoteCommand, "", harness.Claude)
+			}, now, testCardToken, remoteCommand, "", harness.Claude, "")
 
 			if card.Mode != tc.want {
 				t.Fatalf("cardOf projected mode %q for a session running %q, want %q", card.Mode, tc.start, tc.want)
@@ -3119,7 +3205,7 @@ func TestCardShowsItsDeadline(t *testing.T) {
 				Lifetime:     tc.lifetime,
 				CreatedAt:    now.Add(-time.Hour),
 				LastActivity: now,
-			}, now, testCardToken, "rc", "", harness.Claude)
+			}, now, testCardToken, "rc", "", harness.Claude, "")
 
 			out := renderComponent(t, "session-card", card)
 			found := cardLifetimeRow.FindStringSubmatch(out)
@@ -4069,7 +4155,7 @@ func TestACardSaysHowOldItIsWhatStartedItAndWhetherItDies(t *testing.T) {
 			adopted.Adopted = true
 
 			for what, s := range map[string]session.Session{"created": live, "adopted": adopted} {
-				out := renderComponent(t, "session-card", cardOf(s, now, testCardToken, "rc", "", harness.Claude))
+				out := renderComponent(t, "session-card", cardOf(s, now, testCardToken, "rc", "", harness.Claude, ""))
 
 				for _, row := range []struct {
 					fact  string

@@ -111,6 +111,13 @@ type sessionView struct {
 	// card renders it unconditionally where it states the absence of a name.
 	Mode session.Mode
 
+	// ModeSwitch is the mode the card's remote-control button moves this
+	// session to, and empty when the card offers no such button: no
+	// remote-control command configured, a Codex session, a dead one, the one
+	// direction Manager.SetMode would refuse, or a card with no page token.
+	// Empty hides the control rather than offering one the route will refuse.
+	ModeSwitch session.Mode
+
 	// Harness is the label of the agent this session runs: "Claude Code" or
 	// "Codex", and empty for Other. Not harness.Label, which answers "Other": a
 	// card that said so would name a harness the daemon cannot place, and the
