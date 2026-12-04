@@ -3015,6 +3015,103 @@ var (
 // configuring no remote control is, and what an adopted session is, so a card
 // that shows a mode only when it is the interesting one would leave the ordinary
 // operator reading a card that says nothing about the thing the toggle changes.
+// TestModeSwitchOf is when the card offers the remote-control button. Each
+// empty answer is a case Manager.SetMode refuses, so a drawn button is one the
+// route can carry out.
+func TestModeSwitchOf(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.August, 7, 12, 0, 0, 0, time.UTC)
+	running := func(start string) session.Session {
+		return session.Session{
+			ID:           strings.Repeat("c", 32),
+			StartCommand: start,
+			State:        session.StateRunning,
+			CreatedAt:    now.Add(-time.Hour),
+			LastActivity: now,
+		}
+	}
+	dead := running("")
+	dead.State = session.StateDead
+
+	for _, tc := range []struct {
+		name    string
+		live    session.Session
+		token   string
+		remote  string
+		harness harness.Name
+		want    session.Mode
+	}{
+		{name: "local offers remote", live: running(""), token: testCardToken, remote: "rc", harness: harness.Claude, want: session.ModeRemote},
+		{name: "remote offers local", live: running("rc"), token: testCardToken, remote: "rc", harness: harness.Claude, want: session.ModeLocal},
+		{name: "no remote command", live: running(""), token: testCardToken, remote: "", harness: harness.Claude, want: ""},
+		{name: "remote is the default", live: running(""), token: testCardToken, remote: config.DefaultStartCommandName, harness: harness.Claude, want: ""},
+		{name: "codex", live: running(""), token: testCardToken, remote: "rc", harness: harness.Codex, want: ""},
+		{name: "dead", live: dead, token: testCardToken, remote: "rc", harness: harness.Claude, want: ""},
+		{name: "no token", live: running(""), token: "", remote: "rc", harness: harness.Claude, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := modeSwitchOf(tc.live, now, tc.token, tc.remote, tc.harness); got != tc.want {
+				t.Errorf("modeSwitchOf = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestTheCardsModeFormCarriesWhatTheRouteRequires holds the card's
+// remote-control button to the route: address, post method, token, the
+// confirming step, and a mode the route accepts. A card with no ModeSwitch
+// renders no such form.
+func TestTheCardsModeFormCarriesWhatTheRouteRequires(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		mode  session.Mode
+		label string
+	}{
+		{mode: session.ModeRemote, label: "Turn on remote control"},
+		{mode: session.ModeLocal, label: "Turn off remote control"},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			t.Parallel()
+
+			card := actionableCard()
+			card.ModeSwitch = tc.mode
+			got := renderComponent(t, "session-card", card)
+
+			target := strings.Replace(strings.TrimPrefix(patternDashboardMode, "POST "), "{"+pathValueID+"}", card.ID, 1)
+			attributes, contents, ok := formPostingTo(cardForm.FindAllStringSubmatch(got, -1), target)
+			if !ok {
+				t.Fatalf("no form on the card posts to %q:\n%s", target, got)
+			}
+			if !strings.Contains(strings.ToLower(attributes), `method="post"`) {
+				t.Errorf("the mode form declares no post method (<form%s>)", attributes)
+			}
+			token := hiddenTokenField.FindStringSubmatch(contents)
+			if token == nil || token[1] != card.PageToken {
+				t.Errorf("the mode form does not carry the card's page token:\n%s", contents)
+			}
+			if !strings.Contains(contents, `<input type="hidden" name="`+fieldConfirm+`" value="`+confirmYes+`">`) {
+				t.Errorf("the mode form skips the confirming step, so the route refuses it:\n%s", contents)
+			}
+			if !strings.Contains(contents, `<input type="hidden" name="`+fieldMode+`" value="`+string(tc.mode)+`">`) {
+				t.Errorf("the mode form does not post mode=%s:\n%s", tc.mode, contents)
+			}
+			if _, offered := offersMode(string(tc.mode)); !offered {
+				t.Errorf("the card posts mode %q, which the route refuses", tc.mode)
+			}
+			if !strings.Contains(contents, tc.label) {
+				t.Errorf("the mode button does not read %q:\n%s", tc.label, contents)
+			}
+		})
+	}
+
+	if got := renderComponent(t, "session-card", actionableCard()); strings.Contains(got, "/mode\"") {
+		t.Errorf("a card with no ModeSwitch still offers the remote-control button:\n%s", got)
+	}
+}
+
 func TestCardShowsMode(t *testing.T) {
 	t.Parallel()
 

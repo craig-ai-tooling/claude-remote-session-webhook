@@ -259,5 +259,23 @@
   bytes to the session and cannot see what the assistant does with them, so the
   card is replaced by a sentence that says exactly that much.
 */}}<form method="post" action="/dashboard/sessions/{{ $.ID }}/compact">{{ template "page-token" . }}<button class="button" type="submit" aria-describedby="card-id-{{ $.ID }}">Compact</button></form>
+{{/*
+  The remote-control switch for a running session (spec 004 US4,
+  contracts/session-mode.md). The route and its transition shipped in milestone
+  4; this is the control that posts to it.
+
+  A button rather than a checkbox: one press is one deliberate act, it works
+  with no script, and the word on it says which way it goes. The current mode is
+  already the card's `mode` row, so the button names the change, not the state.
+
+  `mode` is one of the two literals the route accepts and is chosen server-side
+  (modeSwitchOf), so nothing the browser picks reaches a command line (FR-030).
+  `confirm=yes` is the confirming step, as on the destroy (FR-029): the switch
+  restarts the process in the pane on its own conversation.
+
+  Drawn only where the route would carry it out. An empty ModeSwitch means no
+  remote-control command, a Codex session, or a direction this daemon has no
+  command for, and a button that can only fail is worse than none.
+*/}}{{ with $.ModeSwitch }}<form method="post" action="/dashboard/sessions/{{ $.ID }}/mode">{{ template "page-token" $.PageToken }}<input type="hidden" name="confirm" value="yes"><input type="hidden" name="mode" value="{{ . }}"><button class="button" type="submit" aria-describedby="card-id-{{ $.ID }}">{{ if eq . "remote" }}Turn on remote control{{ else }}Turn off remote control{{ end }}</button></form>{{ end }}
 </div>{{ end }}
 </article>

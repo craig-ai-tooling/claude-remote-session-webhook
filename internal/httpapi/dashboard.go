@@ -522,8 +522,9 @@ func cardOf(live session.Session, now time.Time, token, remoteCommand, paneText 
 		// The record's own method again, for the reason DisplayState is one: a
 		// derived value is computed where it is defined, and the card renders
 		// what it was handed.
-		Mode: live.Mode(remoteCommand),
-		Age:  formatAge(now.Sub(live.CreatedAt)),
+		Mode:       live.Mode(remoteCommand),
+		ModeSwitch: modeSwitchOf(live, now, token, remoteCommand, h),
+		Age:        formatAge(now.Sub(live.CreatedAt)),
 		// Both of the record's own deadlines, against the same clock reading the
 		// age and the display state are taken against — so a card cannot show a
 		// session as running beside a deadline that has already passed.
@@ -537,6 +538,29 @@ func cardOf(live session.Session, now time.Time, token, remoteCommand, paneText 
 		// so every card either offers a control it can authorise or offers none.
 		PageToken: token,
 	}
+}
+
+// modeSwitchOf is the mode the card's remote-control button offers, or empty
+// where Manager.SetMode would refuse the switch. It mirrors that method's
+// refusals (commandForMode, the Codex and dead-session guards) so the card never
+// renders a control whose only outcome is "the mode could not be changed". The
+// route still decides: this only decides whether a button is drawn.
+func modeSwitchOf(live session.Session, now time.Time, token, remoteCommand string, h harness.Name) session.Mode {
+	if token == "" || remoteCommand == "" || h == harness.Codex || live.State == session.StateDead {
+		return ""
+	}
+	if live.DisplayState(now) == session.DisplayFailed {
+		return ""
+	}
+	if live.Mode(remoteCommand) == session.ModeLocal {
+		return session.ModeRemote
+	}
+	// Local is unreachable when remote control is the default command: both
+	// modes name one command (commandForMode).
+	if remoteCommand == config.DefaultStartCommandName {
+		return ""
+	}
+	return session.ModeLocal
 }
 
 // effectiveDisplayState folds a pane's own content checks — Claude Code's
