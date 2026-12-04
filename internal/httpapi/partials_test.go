@@ -3015,44 +3015,33 @@ var (
 // configuring no remote control is, and what an adopted session is, so a card
 // that shows a mode only when it is the interesting one would leave the ordinary
 // operator reading a card that says nothing about the thing the toggle changes.
-// TestModeSwitchOf is when the card offers the remote-control button. Each
-// empty answer is a case Manager.SetMode refuses, so a drawn button is one the
-// route can carry out.
+// TestModeSwitchOf is the card's own half of whether the remote-control
+// button is drawn: the manager's answer, withheld only for a card with no page
+// token or a session the supervisor gave up on.
 func TestModeSwitchOf(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.August, 7, 12, 0, 0, 0, time.UTC)
-	running := func(start string) session.Session {
-		return session.Session{
-			ID:           strings.Repeat("c", 32),
-			StartCommand: start,
-			State:        session.StateRunning,
-			CreatedAt:    now.Add(-time.Hour),
-			LastActivity: now,
-		}
-	}
-	dead := running("")
-	dead.State = session.StateDead
+	running := session.Session{ID: strings.Repeat("c", 32), State: session.StateRunning, CreatedAt: now.Add(-time.Hour), LastActivity: now}
+	failed := running
+	failed.State = session.StateFailed
 
 	for _, tc := range []struct {
 		name    string
 		live    session.Session
 		token   string
-		remote  string
-		harness harness.Name
+		offered session.Mode
 		want    session.Mode
 	}{
-		{name: "local offers remote", live: running(""), token: testCardToken, remote: "rc", harness: harness.Claude, want: session.ModeRemote},
-		{name: "remote offers local", live: running("rc"), token: testCardToken, remote: "rc", harness: harness.Claude, want: session.ModeLocal},
-		{name: "no remote command", live: running(""), token: testCardToken, remote: "", harness: harness.Claude, want: ""},
-		{name: "remote is the default", live: running(""), token: testCardToken, remote: config.DefaultStartCommandName, harness: harness.Claude, want: ""},
-		{name: "codex", live: running(""), token: testCardToken, remote: "rc", harness: harness.Codex, want: ""},
-		{name: "dead", live: dead, token: testCardToken, remote: "rc", harness: harness.Claude, want: ""},
-		{name: "no token", live: running(""), token: "", remote: "rc", harness: harness.Claude, want: ""},
+		{name: "manager offers remote", live: running, token: testCardToken, offered: session.ModeRemote, want: session.ModeRemote},
+		{name: "manager offers local", live: running, token: testCardToken, offered: session.ModeLocal, want: session.ModeLocal},
+		{name: "manager offers nothing", live: running, token: testCardToken, offered: "", want: ""},
+		{name: "no token", live: running, token: "", offered: session.ModeRemote, want: ""},
+		{name: "failed", live: failed, token: testCardToken, offered: session.ModeRemote, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := modeSwitchOf(tc.live, now, tc.token, tc.remote, tc.harness); got != tc.want {
+			if got := modeSwitchOf(tc.live, now, tc.token, tc.offered); got != tc.want {
 				t.Errorf("modeSwitchOf = %q, want %q", got, tc.want)
 			}
 		})
@@ -3135,7 +3124,7 @@ func TestCardShowsMode(t *testing.T) {
 				StartCommand: tc.start,
 				CreatedAt:    now.Add(-time.Hour),
 				LastActivity: now,
-			}, now, testCardToken, remoteCommand, "", harness.Claude)
+			}, now, testCardToken, remoteCommand, "", harness.Claude, "")
 
 			if card.Mode != tc.want {
 				t.Fatalf("cardOf projected mode %q for a session running %q, want %q", card.Mode, tc.start, tc.want)
@@ -3216,7 +3205,7 @@ func TestCardShowsItsDeadline(t *testing.T) {
 				Lifetime:     tc.lifetime,
 				CreatedAt:    now.Add(-time.Hour),
 				LastActivity: now,
-			}, now, testCardToken, "rc", "", harness.Claude)
+			}, now, testCardToken, "rc", "", harness.Claude, "")
 
 			out := renderComponent(t, "session-card", card)
 			found := cardLifetimeRow.FindStringSubmatch(out)
@@ -4166,7 +4155,7 @@ func TestACardSaysHowOldItIsWhatStartedItAndWhetherItDies(t *testing.T) {
 			adopted.Adopted = true
 
 			for what, s := range map[string]session.Session{"created": live, "adopted": adopted} {
-				out := renderComponent(t, "session-card", cardOf(s, now, testCardToken, "rc", "", harness.Claude))
+				out := renderComponent(t, "session-card", cardOf(s, now, testCardToken, "rc", "", harness.Claude, ""))
 
 				for _, row := range []struct {
 					fact  string

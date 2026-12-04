@@ -1464,6 +1464,118 @@ func TestSetModeRestartsInPlaceOnTheSameConversation(t *testing.T) {
 	}
 }
 
+// TestSetModeJournalsTheNewStartCommand is what a reboot reads. ReplayJournal
+// rebuilds a session tmux no longer has from its latest journal record, so a
+// mode change that wrote none would bring the session back in its old mode.
+//
+// **Must fail when** SetMode stops appending a record, in either direction.
+func TestSetModeJournalsTheNewStartCommand(t *testing.T) {
+	t.Parallel()
+
+	f := newManagerFixture(t)
+	f.configuredForModes()
+	j := tempJournal(t)
+	f.mgr.SetJournal(j)
+	s, _ := mustCreate(t, f, f.request())
+
+	for _, step := range []struct {
+		mode  Mode
+		start string
+	}{
+		{mode: ModeRemote, start: remoteCommandName},
+		{mode: ModeLocal, start: config.DefaultStartCommandName},
+	} {
+		live, _ := f.store.lookup(s.ID)
+		if _, err := f.mgr.SetMode(context.Background(), live, step.mode); err != nil {
+			t.Fatalf("SetMode(%s) unexpected error: %v", step.mode, err)
+		}
+		records, _, err := j.Replay()
+		if err != nil {
+			t.Fatalf("Replay() = %v", err)
+		}
+		var latest *journalRecord
+		for i := range records {
+			if records[i].ID == s.ID {
+				latest = &records[i]
+			}
+		}
+		if latest == nil {
+			t.Fatalf("after SetMode(%s) the journal holds no record for the session", step.mode)
+		}
+		if latest.Event != journalModeChanged || latest.Start != step.start {
+			t.Errorf("after SetMode(%s) the journal's latest record is %q starting %q, want %q starting %q",
+				step.mode, latest.Event, latest.Start, journalModeChanged, step.start)
+		}
+		if latest.Name != live.Name || latest.WorkDir != live.WorkDir || !latest.Created.Equal(live.CreatedAt) {
+			t.Errorf("the mode record dropped the session's identity: %+v", *latest)
+		}
+	}
+}
+
+// TestModeSwitchAgreesWithSetMode holds the dashboard's question to the
+// transition's answer. Where ModeSwitch offers a mode, SetMode carries it out;
+// where it offers none, SetMode refuses the only switch there would be. The
+// Codex-default case is the one a card-side copy of these rules got wrong.
+//
+// **Must fail when** ModeSwitch offers a switch SetMode refuses, or hides one
+// SetMode would carry out.
+func TestModeSwitchAgreesWithSetMode(t *testing.T) {
+	t.Parallel()
+
+	const codexLine = "codex --dangerously-bypass-approvals-and-sandbox"
+	for _, tc := range []struct {
+		name     string
+		commands map[string]string
+		remote   string
+		start    string
+		dead     bool
+		want     Mode
+	}{
+		{name: "local offers remote", commands: map[string]string{config.DefaultStartCommandName: localCommandLine, remoteCommandName: remoteCommandLine}, remote: remoteCommandName, start: "", want: ModeRemote},
+		{name: "remote offers local", commands: map[string]string{config.DefaultStartCommandName: localCommandLine, remoteCommandName: remoteCommandLine}, remote: remoteCommandName, start: remoteCommandName, want: ModeLocal},
+		{name: "no remote command", commands: map[string]string{config.DefaultStartCommandName: localCommandLine}, remote: "", start: "", want: ""},
+		{name: "remote is the default", commands: map[string]string{config.DefaultStartCommandName: remoteCommandLine}, remote: config.DefaultStartCommandName, start: "", want: ""},
+		{name: "codex default, claude remote", commands: map[string]string{config.DefaultStartCommandName: codexLine, remoteCommandName: remoteCommandLine}, remote: remoteCommandName, start: remoteCommandName, want: ""},
+		{name: "codex session", commands: map[string]string{config.DefaultStartCommandName: localCommandLine, remoteCommandName: remoteCommandLine, "codex": codexLine}, remote: remoteCommandName, start: "codex", want: ""},
+		{name: "dead session", commands: map[string]string{config.DefaultStartCommandName: localCommandLine, remoteCommandName: remoteCommandLine}, remote: remoteCommandName, start: "", dead: true, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newManagerFixture(t)
+			f.mgr.SetStartCommands(config.NewStartCommands(tc.commands))
+			f.mgr.SetRemoteControlCommand(tc.remote)
+			req := f.request()
+			req.StartCommand = tc.start
+			s, _ := mustCreate(t, f, req)
+			live, _ := f.store.lookup(s.ID)
+			if tc.dead {
+				live.State = StateDead
+			}
+
+			got := f.mgr.ModeSwitch(live)
+			if got != tc.want {
+				t.Fatalf("ModeSwitch = %q, want %q", got, tc.want)
+			}
+
+			attempt := got
+			if attempt == "" {
+				attempt = ModeRemote
+				if live.Mode(tc.remote) == ModeRemote {
+					attempt = ModeLocal
+				}
+			}
+			_, err := f.mgr.SetMode(context.Background(), live, attempt)
+			if got != "" && err != nil {
+				t.Errorf("ModeSwitch offered %q and SetMode refused it: %v", got, err)
+			}
+			if got == "" && err == nil {
+				t.Errorf("ModeSwitch offered nothing and SetMode carried out a switch to %q", attempt)
+			}
+		})
+	}
+}
+
 // insertAfterBinary places a flag where config.InsertStartFlags places one, so an
 // expectation in this file and the line the daemon builds cannot drift apart over
 // where a flag goes.

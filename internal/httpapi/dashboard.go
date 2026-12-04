@@ -319,7 +319,7 @@ func (s *Server) fleet(operator *access.VerifiedOperator, token string, outcome 
 		// passes it through, so a session parked on a dialog is named the
 		// moment its own page is opened; the grid still reads DisplayRunning
 		// for it until then.
-		views = append(views, cardOf(live, now, token, s.cfg.RemoteControlCommand, "", s.sessions.SpecOf(live).Name))
+		views = append(views, cardOf(live, now, token, s.cfg.RemoteControlCommand, "", s.sessions.SpecOf(live).Name, s.sessions.ModeSwitch(live)))
 	}
 
 	return fleetView{
@@ -509,7 +509,11 @@ func harnessCardLabel(h harness.Name) string {
 // answer exactly as they did before this parameter existed.
 //
 // h is the session's harness, which also decides the card's Harness label.
-func cardOf(live session.Session, now time.Time, token, remoteCommand, paneText string, h harness.Name) sessionView {
+//
+// modeSwitch is session.Manager.ModeSwitch's answer for this session, passed in
+// for remoteCommand's reason: which switch the daemon can carry out is the
+// manager's question, and a card that re-derived it would be a second answer.
+func cardOf(live session.Session, now time.Time, token, remoteCommand, paneText string, h harness.Name, modeSwitch session.Mode) sessionView {
 	displayState, parkedOn := effectiveDisplayState(live, now, paneText, h)
 	return sessionView{
 		ID:           live.ID,
@@ -523,7 +527,7 @@ func cardOf(live session.Session, now time.Time, token, remoteCommand, paneText 
 		// derived value is computed where it is defined, and the card renders
 		// what it was handed.
 		Mode:       live.Mode(remoteCommand),
-		ModeSwitch: modeSwitchOf(live, now, token, remoteCommand, h),
+		ModeSwitch: modeSwitchOf(live, now, token, modeSwitch),
 		Age:        formatAge(now.Sub(live.CreatedAt)),
 		// Both of the record's own deadlines, against the same clock reading the
 		// age and the display state are taken against — so a card cannot show a
@@ -541,26 +545,15 @@ func cardOf(live session.Session, now time.Time, token, remoteCommand, paneText 
 }
 
 // modeSwitchOf is the mode the card's remote-control button offers, or empty
-// where Manager.SetMode would refuse the switch. It mirrors that method's
-// refusals (commandForMode, the Codex and dead-session guards) so the card never
-// renders a control whose only outcome is "the mode could not be changed". The
-// route still decides: this only decides whether a button is drawn.
-func modeSwitchOf(live session.Session, now time.Time, token, remoteCommand string, h harness.Name) session.Mode {
-	if token == "" || remoteCommand == "" || h == harness.Codex || live.State == session.StateDead {
+// for no button. offered is session.Manager.ModeSwitch's answer, which runs
+// SetMode's own refusals; this adds only what the card knows and the manager
+// does not: a card with no page token offers no control, and a session the
+// supervisor gave up on is not one to restart from a card.
+func modeSwitchOf(live session.Session, now time.Time, token string, offered session.Mode) session.Mode {
+	if token == "" || live.DisplayState(now) == session.DisplayFailed {
 		return ""
 	}
-	if live.DisplayState(now) == session.DisplayFailed {
-		return ""
-	}
-	if live.Mode(remoteCommand) == session.ModeLocal {
-		return session.ModeRemote
-	}
-	// Local is unreachable when remote control is the default command: both
-	// modes name one command (commandForMode).
-	if remoteCommand == config.DefaultStartCommandName {
-		return ""
-	}
-	return session.ModeLocal
+	return offered
 }
 
 // effectiveDisplayState folds a pane's own content checks — Claude Code's
@@ -725,7 +718,7 @@ func (s *Server) sessionPage(w http.ResponseWriter, r *http.Request) {
 		// Text, which DetectDialog never matches, so an unreadable screen
 		// answers exactly as it did before this parameter existed rather than
 		// this page inventing an opinion about content it never saw.
-		Session: cardOf(live, s.clock.Now(), token, s.cfg.RemoteControlCommand, pane.Text, s.sessions.SpecOf(live).Name),
+		Session: cardOf(live, s.clock.Now(), token, s.cfg.RemoteControlCommand, pane.Text, s.sessions.SpecOf(live).Name, s.sessions.ModeSwitch(live)),
 		Pane:    pane,
 		// The record's own directory. Every failure is an empty list, so a host
 		// whose Claude layout moved renders a page that still works.
