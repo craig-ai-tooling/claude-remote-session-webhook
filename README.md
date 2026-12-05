@@ -805,6 +805,15 @@ stands in for the permission prompt that is gone.
 | `CRSW_ACCESS_AUD` | all three, or none | none | The Access application's AUD tag, compared for equality and never parsed |
 | `CRSW_ACCESS_ALLOWED_EMAILS` | all three, or none | none | Comma-separated addresses admitted to the dashboard. An entry that is empty or carries a space refuses. **Treated as a secret** |
 | `CRSW_DASHBOARD_PASSWORD` | no | none | The browser door for a daemon with no Cloudflare in front of it. Shorter than 16 characters refuses; set alongside Access, refuses. **Treated as a secret**, so it is never rendered and never editable from the browser. Without TLS in front of the daemon it crosses the network in clear |
+| `CRSW_OIDC_ISSUER` | issuer, client ID and redirect URL, or none | none | The OpenID Connect provider's issuer, compared byte for byte. `https://`, or `http://` on a loopback IP literal; credentials, a query or a fragment refuse. Set alongside Access, refuses; may sit beside `CRSW_DASHBOARD_PASSWORD` |
+| `CRSW_OIDC_CLIENT_ID` | with the issuer | none | The client ID the provider registered for this daemon |
+| `CRSW_OIDC_CLIENT_SECRET` | no | none: a public client | The client secret. Shorter than 32 characters refuses. **Treated as a secret** |
+| `CRSW_OIDC_REDIRECT_URL` | with the issuer | none | The callback URL registered at the provider. An absolute `http` or `https` URL whose path is `/login/oidc/callback` |
+| `CRSW_OIDC_NAME` | no | the issuer's host | The provider's name on the sign-in control. At most 40 printable characters |
+| `CRSW_OIDC_ALLOWED_SUBJECTS` | this, the emails, or both | none | Comma-separated subject identifiers admitted. With the issuer set and both allowlists empty, refuses. **Treated as a secret** |
+| `CRSW_OIDC_ALLOWED_EMAILS` | this, the subjects, or both | none | Comma-separated addresses admitted when the provider says they are verified. **Treated as a secret** |
+| `CRSW_OIDC_REQUIRED_AMR` | no | none | Comma-separated authentication methods a sign-in must all carry, such as `passkey`. A token outside `[a-z0-9_-]` refuses |
+| `CRSW_OIDC_SESSION_MAX` | no | `12h` | The longest one sign-in lasts, from `5m` to `24h` |
 | `CRSW_MAX_STREAMS` | no | `10` | Live output streams open at once. Below 1 refuses |
 | `CRSW_PANE_BOUND` | no | `200` | The largest screen a pane capture may return, in lines. A capture past it is refused, never shortened |
 | `CRSW_START_COMMAND` | no | `claude --dangerously-skip-permissions` | The command line bound to the name `default`. Empty, or carrying a `;` or a control character, refuses |

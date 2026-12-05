@@ -77,6 +77,14 @@ StandardError=journal
 # not behind Cloudflare. Set it INSTEAD of the three Access values — configuring
 # both is a startup failure — and only on a network where you have read what
 # `.env.example` says about it crossing the wire in clear.
+#
+# The optional OpenID Connect door is configured by CRSW_OIDC_ISSUER,
+# CRSW_OIDC_CLIENT_ID, CRSW_OIDC_CLIENT_SECRET, CRSW_OIDC_REDIRECT_URL,
+# CRSW_OIDC_NAME, CRSW_OIDC_ALLOWED_SUBJECTS, CRSW_OIDC_ALLOWED_EMAILS,
+# CRSW_OIDC_REQUIRED_AMR and CRSW_OIDC_SESSION_MAX. They belong in the 0600
+# config file or the env file, and never in an `Environment=` line. The door is
+# for a LAN or your own proxy, and cannot be combined with the Access values.
+#
 # Optional, and the leading `-` is what makes it so. The configuration file at
 # %h/.config/crswd/config is what install.sh writes and what an operator edits;
 # this env file predates it and is kept only so a deployment that still has one

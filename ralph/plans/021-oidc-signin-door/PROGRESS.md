@@ -124,3 +124,12 @@ Proposed answer, for a human to accept or change:
    Adding them to that list would need `deployexample_test.go` in the allowlist too.
 
 Not tested: whether another unit-file test objects to those lines.
+
+### T3b (12/5/26): done
+
+- README rows, `.env.example` and `config.example` entries, settings rows (`settingSectionOf`, `settingValue`,
+  `secretConfigured`), the unit file comment paragraph, nine entries in `deploymentSpecific()`. No new tests: the
+  existing completeness tests were the failing ones.
+- `go test ./internal/config/ ./internal/httpapi/` ok; `go test ./...` ok in every package.
+- Pre-commit: gofmt empty; build, vet, vet -tags tmux ok; quickstart vet shows only the accepted line; lint
+  `0 issues.` (default cache, as in T1); no `go.sum`; only in-scope paths.
