@@ -31,18 +31,22 @@ Everything you need is on disk.
 - Never edit anything under `specs/`.
 - Never edit anything under `k8s/`, `internal/session/` or `internal/tmuxctl/`.
 - Never add a package under `internal/`.
-- Never add a dependency, never edit `go.mod`, never create `go.sum`. Standard library only.
+- Never add a dependency.
+- Never edit `go.mod`.
+- Never create `go.sum`.
 - Never invent a requirement. The decisions in IMPLEMENTATION_PLAN.md and the spec documents are the requirements.
-- Never put a code, state, nonce, verifier, token, client secret, password, or any provider-supplied text in an error
-  string, a log line, an audit record, a page, or a URL the daemon builds for the browser (other than the
-  authorization request itself, which carries state, nonce and challenge by design).
+- Never put a code, state, nonce, verifier, token, client secret, password or provider-supplied text in an error, a log line, an audit record or a page.
+- The authorization request URL is the one place state, nonce and challenge appear, by design.
 - Never change an existing test's assertion. Changing a helper's signature to follow a renamed function is allowed in T1 only.
 - Never weaken or skip a security check to make a test pass. If a test and a check disagree, stop with `- [!]`.
-- Never stage with `git add -A` or `git add .`.
-- Never push to `main`. Never push at all: the human pushes.
+- Never stage with `git add -A`.
+- Never stage with `git add .`.
+- Never push. The human pushes.
 - Never route around a hook.
-- Tests are table-driven where there is more than one case, call `t.Parallel()`, touch no network beyond `httptest`
-  on loopback, and use the tmux fake, never a real tmux.
+- Tests are table-driven where there is more than one case.
+- Tests call `t.Parallel()`.
+- Tests touch no network beyond `httptest` on loopback.
+- Tests use the tmux fake, never a real tmux.
 - Do not redo a task already marked `- [x]`.
 
 ## Prove a new test fails against the old code

@@ -88,82 +88,21 @@ D1 to D11 are research.md R1 to R11, verbatim. In short:
 
 ## Tasks
 
-- [ ] T1 access: make the key set take its URL and client (D1). Change `newKeySet` in `internal/access/keys.go` to
-  `newKeySet(keysURL string, client *http.Client, clk clock)`; `New` in `verify.go` passes `origin + certsPath` and the
-  same `&http.Client{Timeout: fetchTimeout}` it uses today. Update `mustKeySet` and any other helper in
-  `keys_test.go` / `verify_test.go` to the new signature without changing any assertion. Verify:
-  `go test ./internal/access/` exits 0 and `git diff --stat -- internal/access/*_test.go` shows only helper lines changed.
-- [ ] T2 audit: add `ActionLoginOIDCStart = "login.oidc.start"` and `ActionLoginOIDCCallback = "login.oidc.callback"`
-  beside the login actions in `internal/audit/audit.go`, and their rows in the spelling table in `audit_test.go`.
-  Verify: `go test ./internal/audit/` exits 0.
-- [ ] T3 config (D10, contracts/oidc-config.md). Tests first in new `internal/config/oidc_test.go`: one table test
-  `TestOIDCStartupRefusals` with a row per line of the "Startup refusals" table; plus `TestAccessAndOIDCRefuse` and
-  `TestPasswordAndOIDCStart` in `internal/config/door_test.go`. Record the failing-before lines. Then: declare the nine
-  `Env*` constants in `config.go`; add them to `Vars()` in `file.go`; add `oidc_client_secret`,
-  `oidc_allowed_subjects`, `oidc_allowed_emails` to `IsSecret` in `secret.go` (and its test table in
-  `secret_test.go` if it lists keys); `Config` fields from data-model.md; loaders; the all-or-nothing group rule; the
-  Access+OIDC refusal in `validateDoors`; the OIDC issuer counted in `browserDoorAdmits` and `warnNoIdentityProvider`;
-  redaction in `String()`/`GoString()`. Then satisfy every completeness test: README variable table rows,
-  `.env.example` entries with descriptions, `config.example` commented entries (with the LAN-only note, FR-022), and
-  settings rows in `internal/httpapi/settings.go` (`sectionNetwork`; non-secrets in the value switch; secrets in
-  `secretConfigured`). Verify: `go test ./internal/config/ ./internal/httpapi/` exits 0.
-- [ ] T4 access: discovery and the outbound client (D3). Tests first in new `internal/access/oidc_test.go` with an
-  `httptest` provider: `TestOIDCDiscovery` table (good metadata; issuer mismatch; non-https endpoint on a non-loopback
-  host; 3xx refused; body > 64 KiB refused; second call inside 60 s after a failure does not fetch). Then
-  `internal/access/oidc.go`: `NewOIDC(cfg OIDCConfig) (*OIDCVerifier, error)` (an `OIDCConfig` struct in this package,
-  filled by the caller; no import of `internal/config` from `access` if it does not already import it), lazy cached
-  discovery, the outbound client, and `AuthorizeURL(state, nonce, challenge string) (string, error)` building the
-  query in contracts/oidc-routes.md step 5 with `url.Values`. Verify: `go test ./internal/access/ -run OIDC` exits 0.
-- [ ] T5 access: token exchange and ID-token verification (D2, D8, D9). Tests first: `TestOIDCExchange` table (Basic
-  auth for confidential, none for public, `code_verifier` and `redirect_uri` sent, non-200 refused, missing `id_token`
-  refused, 3xx refused); `TestOIDCVerifyIDToken` table, one row per claim in research R9 wrong once, plus `alg` none,
-  HS256 via `mintHS256`, unknown kid, multi-`aud` without `azp`, `email_verified` false and absent, `amr` missing a
-  required value, and a good token returning subject, verified email or none, `amr`, `session_expiry`. Then
-  `Exchange(ctx, code, verifier) (string, error)` and `VerifyIDToken(raw, nonce string) (OIDCIdentity, error)` reusing
-  `signedClaims` with a `keySet` at the discovered `jwks_uri` and the outbound client. Exported sentinels only; no
-  provider text in any error. Verify: `go test ./internal/access/` exits 0.
-- [ ] T6 httpapi: the door's cookies and state (D4, D6, D7). Tests first in new `internal/httpapi/oidcdoor_test.go`:
-  attempt cookie round trip, forged MAC, expired, wrong path/attributes; consumed-state set (replay refused, cap
-  refuses, expiry sweep); sign-in cookie round trip, forged, expired, `session_expiry` earlier than max honoured,
-  24 h ceiling, config change invalidates (`TestOIDCSignInEndsWhenConfigChanges`), shared-secret change invalidates;
-  `oidcDoor.Verify` returns the D7 operator. Then `internal/httpapi/oidcdoor.go`. Verify:
-  `go test ./internal/httpapi/ -run 'OIDC'` exits 0.
-- [ ] T7 httpapi: the start and callback routes and wiring (D5, contracts/oidc-routes.md). Tests first in new
-  `internal/httpapi/oidclogin_test.go` using an `httptest` provider and the access fixtures re-created locally (this
-  package cannot import access test helpers; mint RSA keys and JWTs with stdlib in a small helper in this test file):
-  `TestOIDCRoutesExistOnlyWithAnOIDCDoor`, `TestOIDCStartRefusesCrossSite`, `TestOIDCStartSendsPKCEStateNonce`,
-  `TestOIDCCallbackRefuses` (every row listed in the contract), `TestOIDCCallbackAdmitsBySubjectAndByEmail`,
-  `TestOIDCLeaksNothing`, `TestOIDCOutboundRefusesRedirects`. Then `internal/httpapi/oidclogin.go` (handlers in the
-  contract's order), `verifiedLayer1` building `oidcDoor` when `cfg.OIDCIssuer != ""`, route registration from
-  `oidcDoorOf(browser)` in `server.go` (`GET /login` registered for an OIDC door too), and `mayBindOffLoopback`
-  counting it. Verify: `go test ./internal/httpapi/` exits 0.
-- [ ] T8 httpapi: page, sign-out, settings (FR-019, contracts/oidc-config.md "Settings page"). Tests first: login page
-  for OIDC-only shows one provider form posting to `/login/oidc` with "Sign in with <name>" and no password field;
-  password-only page unchanged; sign-out on an OIDC daemon clears `crsw_dashboard_oidc` with matching attributes;
-  settings door sentence and sign-out control for an OIDC door. Then `web/templates/login.html` (data struct
-  `{Password bool; OIDCName string}`; reuse existing classes from docs/components.md; no new CSS token),
-  `login.go` `loginPage`, `logout.go`, `settings.go` `doorSentence`/`doorFactsOf`. Verify:
-  `go test ./internal/httpapi/` exits 0.
-- [ ] T9 httpapi: US2 regression. Add `TestNoOIDCSettingsNoOIDCRoutesNoFetch` to `oidclogin_test.go`: Access, password
-  and closed daemons answer `POST /login/oidc` and `GET /login/oidc/callback` exactly as an unknown route on that door,
-  and a counting `httptest` provider receives zero requests. Change no existing assertion anywhere. Verify:
-  `go test ./internal/httpapi/ -run 'NoOIDC|Password|Login|Logout'` exits 0 and
-  `git diff origin/main -- internal/httpapi/password_test.go internal/httpapi/logout_test.go | grep -c '^-[^-]'` prints `0`.
-- [ ] T10 httpapi: both doors (US3, D6). Tests first: `TestBothDoorsEachSignIn` (either cookie admits; sign-out clears
-  both) and a login page test showing both forms. Then `eitherDoor` in `oidcdoor.go`; `passwordDoorOf` (password.go)
-  and `oidcDoorOf` see through it; `verifiedLayer1` builds it when both are configured; settings sentence
-  "This dashboard signs in with a password or through <name>.". Verify: `go test ./internal/httpapi/` exits 0.
-- [ ] T11 docs: `docs/security.md` gains "The OIDC door" after "The password door" (FR-009 … FR-022; the cross-site
-  callback exception; outbound bounds; the revocation limit FR-021; LAN-only FR-022) and its items in the pre-merge
-  checklist; `docs/auth-and-sessions.md` layer-1 table and doors section updated for three doors and the
-  password+OIDC pair. Verify: `grep -c 'OIDC' docs/security.md` prints at least 5 and
-  `grep -c 'OIDC' docs/auth-and-sessions.md` prints at least 2, and `go test ./...` exits 0.
-- [ ] T12 README: a "Sign in through an OpenID Connect provider" section: the settings, Home Login as the worked
-  example (`oidc_issuer = https://home.craigcloud.io`, `oidc_required_amr = passkey`, `oidc_session_max = 1h`), the
-  LAN-only rule, and "a public install keeps Cloudflare Access and adds the provider as an Access login method".
-  Verify: `grep -n 'login/oidc/callback' README.md` prints at least one line and `go test ./internal/config/` exits 0.
-- [ ] F1 final: run every command in `VALIDATION_CONTRACT.md` and record each result in PROGRESS.md. Verify:
-  `go test ./... && go vet -tags tmux ./... && test ! -e go.sum` exits 0.
+- [ ] T1 access: make the key set take its URL and client (D1). Change `newKeySet` in `internal/access/keys.go` to `newKeySet(keysURL string, client *http.Client, clk clock)`; `New` in `verify.go` passes `origin + certsPath` and the same `&http.Client{Timeout: fetchTimeout}` it uses today. Update `mustKeySet` and any other helper in `keys_test.go` / `verify_test.go` to the new signature without changing any assertion. Verify: `go test ./internal/access/` exits 0 and `git diff --stat -- internal/access/*_test.go` shows only helper lines changed.
+- [ ] T2 audit: add `ActionLoginOIDCStart = "login.oidc.start"` and `ActionLoginOIDCCallback = "login.oidc.callback"` beside the login actions in `internal/audit/audit.go`, and their rows in the spelling table in `audit_test.go`. Verify: `go test ./internal/audit/` exits 0.
+- [ ] T3 config core (D10, contracts/oidc-config.md). Tests first: new `internal/config/oidc_test.go` with table test `TestOIDCStartupRefusals`, one row per line of the contract's "Startup refusals" table; `TestAccessAndOIDCRefuse` and `TestPasswordAndOIDCStart` in `internal/config/door_test.go`. Then in `config.go`: the nine `Env*` constants, `Config` fields (data-model.md), loaders, all-or-nothing group rule, Access+OIDC refusal in `validateDoors`, OIDC issuer in `browserDoorAdmits` and `warnNoIdentityProvider`, redaction in `String()`/`GoString()`; `Vars()` in `file.go`; the three secrets in `IsSecret` (`secret.go`, and `secret_test.go` if it lists keys). Completeness tests in other files may fail until T3b. Verify: `go test ./internal/config/ -run 'OIDC|Door|Secret'` exits 0.
+- [ ] T3b config completeness: make every completeness test listed in "Facts measured" pass for the nine new variables. README variable table rows; `.env.example` entries with descriptions; `config.example` commented entries with the LAN-only note (FR-022); settings rows in `internal/httpapi/settings.go` (`sectionNetwork`, non-secrets in the value switch, secrets in `secretConfigured`). Verify: `go test ./internal/config/ ./internal/httpapi/` exits 0.
+- [ ] T4 access: discovery and the outbound client (D3). Tests first in new `internal/access/oidc_test.go` with an `httptest` provider: `TestOIDCDiscovery` table (good metadata; issuer mismatch; non-https endpoint on a non-loopback host; 3xx refused; body > 64 KiB refused; second call inside 60 s after a failure does not fetch). Then `internal/access/oidc.go`: `NewOIDC(cfg OIDCConfig) (*OIDCVerifier, error)` (an `OIDCConfig` struct in this package, filled by the caller; no import of `internal/config` from `access` if it does not already import it), lazy cached discovery, the outbound client, and `AuthorizeURL(state, nonce, challenge string) (string, error)` building the query in contracts/oidc-routes.md step 5 with `url.Values`. Verify: `go test ./internal/access/ -run OIDC` exits 0.
+- [ ] T5 access: token exchange and ID-token verification (D2, D8, D9). Tests first: `TestOIDCExchange` table (Basic auth for confidential, none for public, `code_verifier` and `redirect_uri` sent, non-200 refused, missing `id_token` refused, 3xx refused); `TestOIDCVerifyIDToken` table, one row per claim in research R9 wrong once, plus `alg` none, HS256 via `mintHS256`, unknown kid, multi-`aud` without `azp`, `email_verified` false and absent, `amr` missing a required value, and a good token returning subject, verified email or none, `amr`, `session_expiry`. Then `Exchange(ctx, code, verifier) (string, error)` and `VerifyIDToken(raw, nonce string) (OIDCIdentity, error)` reusing `signedClaims` with a `keySet` at the discovered `jwks_uri` and the outbound client. Exported sentinels only; no provider text in any error. Verify: `go test ./internal/access/` exits 0.
+- [ ] T6 httpapi: the door's cookies and state (D4, D6, D7). Tests first in new `internal/httpapi/oidcdoor_test.go`: attempt cookie round trip, forged MAC, expired, wrong path/attributes; consumed-state set (replay refused, cap refuses, expiry sweep); sign-in cookie round trip, forged, expired, `session_expiry` earlier than max honoured, 24 h ceiling, config change invalidates (`TestOIDCSignInEndsWhenConfigChanges`), shared-secret change invalidates; `oidcDoor.Verify` returns the D7 operator. Then `internal/httpapi/oidcdoor.go`. Verify: `go test ./internal/httpapi/ -run 'OIDC'` exits 0.
+- [ ] T7 httpapi: start route and wiring (D5, contracts/oidc-routes.md). Tests first in new `internal/httpapi/oidclogin_test.go` with an `httptest` provider and a small stdlib RSA/JWT minting helper in that file (this package cannot import access test helpers): `TestOIDCRoutesExistOnlyWithAnOIDCDoor`, `TestOIDCStartRefusesCrossSite`, `TestOIDCStartSendsPKCEStateNonce`. Then `internal/httpapi/oidclogin.go` with the start handler; in `server.go` `verifiedLayer1` builds `oidcDoor` when `cfg.OIDCIssuer != ""`, routes registered from `oidcDoorOf(browser)` (`GET /login` too; callback route may be a stub answering the uniform refusal until T7b), `mayBindOffLoopback` counts it. Verify: `go test ./internal/httpapi/` exits 0.
+- [ ] T7b httpapi: callback route (contracts/oidc-routes.md steps 1-10). Tests first in `oidclogin_test.go`: `TestOIDCCallbackRefuses` (one row per refusal the contract lists), `TestOIDCCallbackAdmitsBySubjectAndByEmail`, `TestOIDCLeaksNothing`, `TestOIDCOutboundRefusesRedirects`. Then the callback handler in `oidclogin.go`, in the contract's order. Verify: `go test ./internal/httpapi/` exits 0.
+- [ ] T8 httpapi: page, sign-out, settings (FR-019, contracts/oidc-config.md "Settings page"). Tests first: login page for OIDC-only shows one provider form posting to `/login/oidc` with "Sign in with <name>" and no password field; password-only page unchanged; sign-out on an OIDC daemon clears `crsw_dashboard_oidc` with matching attributes; settings door sentence and sign-out control for an OIDC door. Then `web/templates/login.html` (data struct `{Password bool; OIDCName string}`; reuse existing classes from docs/components.md; no new CSS token), `login.go` `loginPage`, `logout.go`, `settings.go` `doorSentence`/`doorFactsOf`. Verify: `go test ./internal/httpapi/` exits 0.
+- [ ] T9 httpapi: US2 regression. Add `TestNoOIDCSettingsNoOIDCRoutesNoFetch` to `oidclogin_test.go`: Access, password and closed daemons answer `POST /login/oidc` and `GET /login/oidc/callback` exactly as an unknown route on that door, and a counting `httptest` provider receives zero requests. Change no existing assertion anywhere. Verify: `go test ./internal/httpapi/ -run 'NoOIDC|Password|Login|Logout'` exits 0 and `git diff origin/main -- internal/httpapi/password_test.go internal/httpapi/logout_test.go | grep -c '^-[^-]'` prints `0`.
+- [ ] T10 httpapi: both doors (US3, D6). Tests first: `TestBothDoorsEachSignIn` (either cookie admits; sign-out clears both) and a login page test showing both forms. Then `eitherDoor` in `oidcdoor.go`; `passwordDoorOf` (password.go) and `oidcDoorOf` see through it; `verifiedLayer1` builds it when both are configured; settings sentence "This dashboard signs in with a password or through <name>.". Verify: `go test ./internal/httpapi/` exits 0.
+- [ ] T11 docs: `docs/security.md` gains "The OIDC door" after "The password door" (FR-009 … FR-022; the cross-site callback exception; outbound bounds; the revocation limit FR-021; LAN-only FR-022) and its items in the pre-merge checklist; `docs/auth-and-sessions.md` layer-1 table and doors section updated for three doors and the password+OIDC pair. Verify: `grep -c 'OIDC' docs/security.md` prints at least 5 and `grep -c 'OIDC' docs/auth-and-sessions.md` prints at least 2, and `go test ./...` exits 0.
+- [ ] T12 README: a "Sign in through an OpenID Connect provider" section: the settings, Home Login as the worked example (`oidc_issuer = https://home.craigcloud.io`, `oidc_required_amr = passkey`, `oidc_session_max = 1h`), the LAN-only rule, and "a public install keeps Cloudflare Access and adds the provider as an Access login method". Verify: `grep -n 'login/oidc/callback' README.md` prints at least one line and `go test ./internal/config/` exits 0.
+- [ ] F1 final: run every command in `VALIDATION_CONTRACT.md` and record each result in PROGRESS.md. Verify: `go test ./... && go vet -tags tmux ./... && test ! -e go.sum` exits 0.
 
 ## Files touched
 
