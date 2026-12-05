@@ -368,6 +368,13 @@ const (
 	// credential: the record's shape is frozen (FR-016), and what was cleared is
 	// not a fact this daemon keeps anywhere.
 	ActionLoginSignOut Action = "login.signout"
+
+	// ActionLoginOIDCStart is a provider sign-in begun, and
+	// ActionLoginOIDCCallback is the provider's answer decided (spec 021).
+	// Apart from login.submit so that guesses at a password are not counted
+	// with sign-ins through a provider.
+	ActionLoginOIDCStart    Action = "login.oidc.start"
+	ActionLoginOIDCCallback Action = "login.oidc.callback"
 )
 
 // Decision is the allow/deny outcome, and unlike Action it is closed: two

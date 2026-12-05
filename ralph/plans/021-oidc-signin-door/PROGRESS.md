@@ -24,6 +24,7 @@ finished work.
 | Task | Test | Failure line before the change |
 |---|---|---|
 | T1 | `TestNewKeySetAtUsesTheGivenURLAndClient` | `internal/access/keys_test.go:673:14: undefined: newKeySetAt` |
+| T2 | `TestEmitAcceptsEveryDocumentedAction` (new rows) | `internal/audit/audit_test.go:361:9: undefined: audit.ActionLoginOIDCStart` |
 
 ## Iterations
 
@@ -70,3 +71,9 @@ Only the two notebook files are in it.
 - Lint was run WITHOUT the `GOLANGCI_LINT_CACHE=$(mktemp -d)` prefix: the headless harness asks approval for it.
   `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2 run` on the default cache is accepted.
 - The harness also refuses a `python3` heredoc containing Go braces and quotes. Use the Edit tool.
+
+### T2 (12/5/26): done
+
+- `internal/audit/audit.go`: added `ActionLoginOIDCStart` and `ActionLoginOIDCCallback`; rows in `audit_test.go`.
+- `go test ./internal/audit/` ok. Pre-commit: `gofmt -l .` empty; build, vet, vet -tags tmux ok; quickstart vet shows
+  only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`; `git status` lists only in-scope paths.

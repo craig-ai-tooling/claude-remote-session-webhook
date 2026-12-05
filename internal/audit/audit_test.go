@@ -355,6 +355,11 @@ func TestEmitAcceptsEveryDocumentedAction(t *testing.T) {
 		// here for the same reason — a departure that arrived in the trail as
 		// login.submit would be counted as somebody guessing at the password.
 		audit.ActionLoginSignOut: "login.signout",
+
+		// Spec 021's two: the provider sign-in started and answered. Spelled apart
+		// from login.submit so guesses at a password are not counted with them.
+		audit.ActionLoginOIDCStart:    "login.oidc.start",
+		audit.ActionLoginOIDCCallback: "login.oidc.callback",
 	}
 	for action, want := range cases {
 		t.Run(want, func(t *testing.T) {
