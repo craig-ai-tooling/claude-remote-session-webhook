@@ -155,7 +155,14 @@ func (s *Server) serveLogin(action audit.Action, next http.HandlerFunc) http.Han
 	})
 }
 
-// loginPage serves the form.
+// loginView is which sign-in forms the page draws.
+type loginView struct {
+	Password bool
+	// OIDCName labels the provider's button. Empty draws none.
+	OIDCName string
+}
+
+// loginPage serves the forms.
 //
 // The record is marked served before the render rather than after it, because
 // renderPage records its own refusal when a template fails — so a page that
@@ -165,12 +172,17 @@ func (s *Server) serveLogin(action audit.Action, next http.HandlerFunc) http.Han
 // whoever asked for this page has proved nothing, and a record naming the
 // operator would make asking for the form indistinguishable from passing it.
 //
-// It renders against no data at all. Nothing on this page is a fact about the
-// daemon — no version, no address, no operator — and a view struct would be an
-// invitation to add one.
+// The view says which forms the built door answers, and the provider's
+// configured name. Nothing else about the daemon belongs on this page — no
+// version, no address, no operator.
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	AuditFrom(r.Context()).allow("")
-	s.renderPage(w, r, http.StatusOK, "login", nil)
+	var view loginView
+	_, view.Password = passwordDoorOf(s.browser)
+	if door, ok := oidcDoorOf(s.browser); ok {
+		view.OIDCName = door.name
+	}
+	s.renderPage(w, r, http.StatusOK, "login", view)
 }
 
 // login answers the form: the cookie on success, the door's uniform refusal on

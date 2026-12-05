@@ -3430,10 +3430,9 @@ func renderedPages(t *testing.T) map[string]string {
 			Header:   headerView{Operator: operator},
 			Message:  emptyView{Title: notFoundTitle, Body: notFoundBody},
 		}),
-		// Against no data at all, which is what loginPage passes it: nothing on
-		// that page is a fact about this daemon, and a view struct would be an
-		// invitation to add one.
-		"login": renderComponent(t, "login", nil),
+		// As a password daemon's loginPage composes it: which forms to draw, and
+		// no other fact about this daemon.
+		"login": renderComponent(t, "login", loginView{Password: true}),
 		"oidc-continue": renderComponent(t, "oidc-continue", oidcContinueView{
 			To:   "https://id.example/authorize?response_type=code&state=s",
 			Name: "id.example",

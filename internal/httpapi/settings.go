@@ -207,7 +207,8 @@ type doorFacts struct {
 // than a second one that agrees with it today.
 func doorFactsOf(door layer1) doorFacts {
 	_, password := passwordDoorOf(door)
-	return doorFacts{Sentence: doorSentence(door), SignOut: password}
+	_, provider := oidcDoorOf(door)
+	return doorFacts{Sentence: doorSentence(door), SignOut: password || provider}
 }
 
 // updatePanel is the Updates section: what is running, what is available, and
@@ -318,7 +319,8 @@ const (
 // daemon acted on, or whether it had built either.
 //
 // Four sentences here and a fifth in bypass_dev.go, all of them constants, none
-// of them naming a value. In particular the password door's says that the door
+// of them naming a value. The OIDC door's is composed in doorSentence, because it
+// names the provider by its configured label. In particular the password door's says that the door
 // is the password and never a word about what the password is — the presence of
 // one is already the `present` its own row renders, and this sentence adds
 // nothing to it.
@@ -363,6 +365,8 @@ func doorSentence(door layer1) string {
 	switch d := door.(type) {
 	case *passwordDoor:
 		return doorSentencePassword
+	case *oidcDoor:
+		return "This dashboard signs in through " + d.name + "."
 	case closedDoor:
 		return doorSentenceClosed
 	case assertionDoor:

@@ -850,3 +850,135 @@ func TestOIDCOutboundRefusesRedirects(t *testing.T) {
 		})
 	}
 }
+
+const testOIDCName = "Home Login"
+
+// newNamedOIDCDaemon is an OIDC-only daemon whose provider has a name to render.
+// Nothing the pages below ask for calls the provider.
+func newNamedOIDCDaemon(t *testing.T) *oidcDaemon {
+	t.Helper()
+
+	cfg := oidcDoorConfig()
+	cfg.OIDCName = testOIDCName
+	return newOIDCDaemonOn(t, cfg)
+}
+
+// signedIn is the cookie a successful callback would have left.
+func (d *oidcDaemon) signedIn(t *testing.T) *http.Cookie {
+	t.Helper()
+
+	w := httptest.NewRecorder()
+	if err := d.door.issue(w, httptest.NewRequest(http.MethodGet, pathFleet, nil), testOIDCSubject, time.Time{}); err != nil {
+		t.Fatalf("issue = %v; want a sign-in cookie", err)
+	}
+	return onlyCookie(t, w)
+}
+
+func (d *oidcDaemon) doorSection(t *testing.T, cookie *http.Cookie) string {
+	t.Helper()
+
+	r := httptest.NewRequest(http.MethodGet, settingsPath+"?"+querySection+"="+url.QueryEscape(sectionWhoMayReachIt), nil)
+	r.AddCookie(requestCookie(cookie.Name, cookie.Value))
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET the door section = %d (%s); want %d", w.Code, w.Body.String(), http.StatusOK)
+	}
+	return w.Body.String()
+}
+
+func TestOIDCLoginPageOffersTheProvider(t *testing.T) {
+	t.Parallel()
+
+	oidcOnly := httptest.NewRecorder()
+	newNamedOIDCDaemon(t).ServeHTTP(oidcOnly, httptest.NewRequest(http.MethodGet, pathLogin, nil))
+
+	for _, c := range []struct {
+		name         string
+		page         string
+		want, absent []string
+	}{
+		{
+			name: "OIDC alone",
+			page: oidcOnly.Body.String(),
+			want: []string{
+				`method="post" action="` + pathOIDCStart + `"`,
+				`<button class="button button-primary" type="submit">Sign in with ` + testOIDCName + `</button>`,
+			},
+			absent: []string{`type="password"`, `name="` + fieldPassword + `"`, `action="` + pathLogin + `"`},
+		},
+		{
+			name:   "password alone",
+			page:   newLoginDaemon(t).get(t, pathLogin).Body.String(),
+			want:   []string{`action="` + pathLogin + `"`, `type="password"`},
+			absent: []string{pathOIDCStart, "Sign in with"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := strings.Count(c.page, "<form"); got != 1 {
+				t.Errorf("the page has %d forms; want 1:\n%s", got, c.page)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(c.page, want) {
+					t.Errorf("the page lacks %s:\n%s", want, c.page)
+				}
+			}
+			for _, absent := range c.absent {
+				if strings.Contains(c.page, absent) {
+					t.Errorf("the page carries %s:\n%s", absent, c.page)
+				}
+			}
+		})
+	}
+}
+
+func TestOIDCSettingsNamesTheDoorAndOffersSignOut(t *testing.T) {
+	t.Parallel()
+
+	d := newNamedOIDCDaemon(t)
+	section := d.doorSection(t, d.signedIn(t))
+
+	assertNamesTheDoor(t, section, "This dashboard signs in through "+testOIDCName+".")
+	for _, want := range []string{`action="` + pathLogout + `"`, `name="` + fieldPageToken + `"`} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the door section lacks %s:\n%s", want, section)
+		}
+	}
+}
+
+func TestOIDCSignOutClearsTheProviderCookie(t *testing.T) {
+	t.Parallel()
+
+	d := newNamedOIDCDaemon(t)
+	cookie := d.signedIn(t)
+	// The token is minted here rather than read off the settings page, so that
+	// this test is about the route and not about what draws it.
+	token := regexp.MustCompile(`name="` + fieldPageToken + `" value="([^"]+)"`).
+		FindStringSubmatch(d.doorSection(t, cookie))
+	if token == nil {
+		t.Fatal("the door section carries no page token to sign out with")
+	}
+
+	form := url.Values{fieldPageToken: {html.UnescapeString(token[1])}}
+	r := httptest.NewRequest(http.MethodPost, pathLogout, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set(headerSecFetchSite, secFetchSiteSameOrigin)
+	r.AddCookie(requestCookie(cookie.Name, cookie.Value))
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, r)
+
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != pathLogin {
+		t.Fatalf("POST %s = %d to %q (%s); want %d to %s",
+			pathLogout, w.Code, w.Header().Get("Location"), w.Body.String(), http.StatusSeeOther, pathLogin)
+	}
+	cleared := onlyCookie(t, w)
+	if cleared.Name != cookie.Name || cleared.Path != cookie.Path || cleared.SameSite != cookie.SameSite ||
+		cleared.HttpOnly != cookie.HttpOnly || cleared.Secure != cookie.Secure {
+		t.Errorf("the deletion %+v does not describe the issued cookie %+v", cleared, cookie)
+	}
+	if cleared.Value != "" || cleared.MaxAge >= 0 {
+		t.Errorf("the cookie is left with value %q and Max-Age %d; want it deleted", cleared.Value, cleared.MaxAge)
+	}
+}

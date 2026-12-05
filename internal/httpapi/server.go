@@ -924,8 +924,8 @@ func newServer(
 	// two routes (spec 021): the only routes this daemon ever registers in front
 	// of layer 1 — see login.go and oidclogin.go for what makes that safe.
 	//
-	// **Registered only when the password door is the layer 1 this server was
-	// actually built with**, which is what this assertion asks. Not "the Config
+	// **Registered only when the password or OIDC door is the layer 1 this server
+	// was actually built with**, which is what these assertions ask. Not "the Config
 	// names a password": that is intent, and a daemon whose file named a door the
 	// server did not build is a wiring defect, which must never be the thing that
 	// puts a login form on the network. The distinction is mayBindOffLoopback's,
@@ -953,6 +953,7 @@ func newServer(
 		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(password))
 	}
 	if hasOIDC {
+		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(provider))
 		s.handleLogin(patternOIDCStart, audit.ActionLoginOIDCStart, s.oidcStart(provider))
 		s.handleLogin(patternOIDCCallback, audit.ActionLoginOIDCCallback, s.oidcCallback(provider))
 	}

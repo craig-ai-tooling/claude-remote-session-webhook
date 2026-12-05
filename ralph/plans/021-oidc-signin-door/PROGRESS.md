@@ -42,6 +42,9 @@ finished work.
 | T6 | `TestOIDCAttemptCookie`, `TestOIDCSignInCookie`, `TestOIDCSignInEndsWhenConfigChanges` and the rest of `oidcdoor_test.go` | `internal/httpapi/oidcdoor_test.go:36:12: undefined: newOIDCDoor` |
 | T7 | `TestOIDCRoutesExistOnlyWithAnOIDCDoor`, `TestOIDCStartRefusesCrossSite`, `TestOIDCStartSendsPKCEStateNonce` | `internal/httpapi/oidclogin_test.go:75:44: undefined: pathOIDCStart` |
 | T7b | `TestOIDCCallbackRefuses`, `TestOIDCCallbackAdmitsBySubjectAndByEmail`, `TestOIDCLeaksNothing`, `TestOIDCOutboundRefusesRedirects` | `internal/httpapi/oidclogin_test.go:607:12: undefined: errOIDCProviderRefused` |
+| T8 | `TestOIDCLoginPageOffersTheProvider` | `oidclogin_test.go:925: the page lacks method="post" action="/login/oidc":` |
+| T8 | `TestOIDCSignOutClearsTheProviderCookie` | `oidclogin_test.go:973: POST /logout = 404 to ""` |
+| T8 | `TestOIDCSettingsNamesTheDoorAndOffersSignOut` | `oidclogin_test.go:943: the section states "This dashboard signs in through Home Login." 0 times; want exactly once:` |
 
 ## Iterations
 
@@ -239,3 +242,16 @@ A human needs to choose:
    origin.
 
 Either way, try the button in a real Chromium browser against the provider before the milestone closes.
+
+### T8 (12/5/26): done
+
+- `login.html` draws forms from `loginView{Password, OIDCName}`; `login.go` fills it from the built door.
+- `logout.go`: `logout` takes a `cookieDoor` (anything with `clear`). `server.go` registers `POST /logout` for the OIDC
+  door. `settings.go`: OIDC door sentence, and `SignOut` is true for it.
+- `partials_test.go` renders `login` with `loginView{Password: true}` (render data and its comment, no assertion).
+- `go test ./internal/httpapi/` ok; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags tmux ok;
+  quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`; only in-scope paths.
+- Not done here: the button was not pressed in a real browser.
+- For T10: `eitherDoor` needs its own `clear` (both cookies) to be a `cookieDoor`, and `server.go` must register
+  `POST /logout` once for it, not once per door (a duplicate pattern panics). `login.html` already draws both forms,
+  with the provider's button plain when the password form is there.
