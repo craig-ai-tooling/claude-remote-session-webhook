@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -980,5 +981,99 @@ func TestOIDCSignOutClearsTheProviderCookie(t *testing.T) {
 	}
 	if cleared.Value != "" || cleared.MaxAge >= 0 {
 		t.Errorf("the cookie is left with value %q and Max-Age %d; want it deleted", cleared.Value, cleared.MaxAge)
+	}
+}
+
+// TestNoOIDCSettingsNoOIDCRoutesNoFetch is US2: a daemon configured with nothing
+// new answers the two provider routes as it answers a path nothing claims, to a
+// stranger and to its own operator, response and record alike. The provider's
+// address rides on every request, so a daemon that acted on one a caller named
+// would be counted.
+func TestNoOIDCSettingsNoOIDCRoutesNoFetch(t *testing.T) {
+	t.Parallel()
+
+	const unknown = "/nothing-claims-this"
+
+	daemons := []struct {
+		name string
+		// build hands back the daemon and each way of asking it: a function that
+		// puts a credential, or none, on a request.
+		build func(*testing.T) (*testServer, []func(*http.Request))
+	}{
+		{name: "Access", build: func(t *testing.T) (*testServer, []func(*http.Request)) {
+			f := newFleet(t)
+			assertion := f.keys.mint(t, f.keys.claims())
+			return f.testServer, []func(*http.Request){
+				func(*http.Request) {},
+				func(r *http.Request) { r.Header.Set(headerAccessAssertion, assertion) },
+			}
+		}},
+		{name: "password", build: func(t *testing.T) (*testServer, []func(*http.Request)) {
+			d := newLoginDaemon(t)
+			cookie := d.signIn(t)
+			return d.testServer, []func(*http.Request){
+				func(*http.Request) {},
+				func(r *http.Request) { r.AddCookie(requestCookie(cookie.Name, cookie.Value)) },
+			}
+		}},
+		{name: "closed", build: func(t *testing.T) (*testServer, []func(*http.Request)) {
+			cfg := noDoorConfig(loopbackListen)
+			door, err := verifiedLayer1(cfg)
+			if err != nil {
+				t.Fatalf("verifiedLayer1(no door) = _, %v", err)
+			}
+			return newAuditedServerOn(t, cfg, door), []func(*http.Request){func(*http.Request) {}}
+		}},
+	}
+
+	routes := []struct{ method, path string }{
+		{http.MethodPost, pathOIDCStart},
+		{http.MethodGet, config.OIDCCallbackPath},
+	}
+
+	for _, c := range daemons {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newOIDCProvider(t)
+			s, credentials := c.build(t)
+			query := "?" + url.Values{"iss": {p.URL}}.Encode()
+
+			ask := func(method, path string, present func(*http.Request)) (*httptest.ResponseRecorder, map[string]any) {
+				r := httptest.NewRequest(method, path+query, nil)
+				r.Header.Set(headerSecFetchSite, secFetchSiteSameOrigin)
+				present(r)
+				before := len(s.records(t))
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				records := s.records(t)
+				if len(records) != before+1 {
+					t.Fatalf("%s %s left %d records; want 1", method, path, len(records)-before)
+				}
+				return w, records[before]
+			}
+
+			for i, present := range credentials {
+				for _, route := range routes {
+					got, gotRecord := ask(route.method, route.path, present)
+					want, wantRecord := ask(route.method, unknown, present)
+
+					if got.Code != want.Code || got.Body.String() != want.Body.String() ||
+						!maps.EqualFunc(got.Header(), want.Header(), slices.Equal[[]string]) {
+						t.Errorf("credential %d: %s %s = %d %v; want an unknown route's %d %v",
+							i, route.method, route.path, got.Code, got.Header(), want.Code, want.Header())
+					}
+					for _, field := range []string{"action", "decision", "reason"} {
+						if gotRecord[field] != wantRecord[field] {
+							t.Errorf("credential %d: %s %s recorded %s %v; want an unknown route's %v",
+								i, route.method, route.path, field, gotRecord[field], wantRecord[field])
+						}
+					}
+				}
+			}
+			if n := p.requests.Load(); n != 0 {
+				t.Errorf("the provider received %d request(s); want none", n)
+			}
+		})
 	}
 }

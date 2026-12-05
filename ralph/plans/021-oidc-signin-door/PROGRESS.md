@@ -45,6 +45,7 @@ finished work.
 | T8 | `TestOIDCLoginPageOffersTheProvider` | `oidclogin_test.go:925: the page lacks method="post" action="/login/oidc":` |
 | T8 | `TestOIDCSignOutClearsTheProviderCookie` | `oidclogin_test.go:973: POST /logout = 404 to ""` |
 | T8 | `TestOIDCSettingsNamesTheDoorAndOffersSignOut` | `oidclogin_test.go:943: the section states "This dashboard signs in through Home Login." 0 times; want exactly once:` |
+| T9 | `TestNoOIDCSettingsNoOIDCRoutesNoFetch` (against a temporary mutation, see Iterations) | `oidclogin_test.go:1068: credential 0: GET /login/oidc/callback recorded action login.oidc.callback; want an unknown route's access.reject` |
 
 ## Iterations
 
@@ -255,3 +256,16 @@ Either way, try the button in a real Chromium browser against the provider befor
 - For T10: `eitherDoor` needs its own `clear` (both cookies) to be a `cookieDoor`, and `server.go` must register
   `POST /logout` once for it, not once per door (a duplicate pattern panics). `login.html` already draws both forms,
   with the provider's button plain when the password form is there.
+
+### T9 (12/5/26): done
+
+- `oidclogin_test.go`: added `TestNoOIDCSettingsNoOIDCRoutesNoFetch`. Access and password daemons are asked both
+  without and with their credential, the closed one without; response and audit record must match an unknown path.
+- It passed on the existing code, since US2 already held. To show it can fail, the callback path was temporarily
+  registered in `server.go` on daemons without OIDC; it failed, and that edit was removed. `server.go` is unchanged.
+- Limit: with no OIDC settings nothing points at the counting provider. Its address is only sent as an `iss` query,
+  so the zero count shows no fetch of a caller-named issuer and little more.
+- `go test ./internal/httpapi/ -run 'NoOIDC|Password|Login|Logout'` ok (`-count=3`); removed-line count on
+  `password_test.go` and `logout_test.go` is 0; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags
+  tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`;
+  only in-scope paths.
