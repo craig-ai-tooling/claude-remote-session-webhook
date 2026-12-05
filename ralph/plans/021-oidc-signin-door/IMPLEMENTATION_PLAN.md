@@ -144,7 +144,16 @@ README.md
 config.example
 deploy/crswd.example.service
 internal/config/deployexample_test.go
+internal/httpapi/render_test.go
+internal/httpapi/dashboard_test.go
+internal/httpapi/isolation_test.go
+internal/httpapi/middleware_test.go
+internal/httpapi/browser.go
 ```
+
+The five `internal/httpapi` files after `deployexample_test.go` are listed so a task may add rows or cases for the new
+routes to tests that enumerate routes, and so `browser.go` may gain a door sentence constant if needed. Existing
+assertions in them still never change.
 
 Not in scope, ever, in this milestone: `AGENTS.md`, `specs/`, `k8s/`, `internal/session/`, `internal/tmuxctl/`,
 `go.mod`, `go.sum`, any new directory under `internal/`, `cmd/crswd/quickstart_test.go`.
