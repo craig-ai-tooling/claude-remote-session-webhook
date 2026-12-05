@@ -19,6 +19,10 @@ finished work.
 - 12/5/26: headless mode refuses `safe-commit.sh`. PROMPT.md now commits with `git add <path>` by name and
   `git commit`; the gitleaks hook still runs.
 
+- 12/5/26, after the T3b block: the nine OIDC variables are deployment-specific, like the Access values. They go in
+  `deploymentSpecific()` and are named in a prose paragraph of the unit file, never assigned. Both files added to
+  "Files touched". T3b reopened.
+
 ## Failing-before evidence
 
 | Task | Test | Failure line before the change |
