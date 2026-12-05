@@ -206,3 +206,29 @@ Not tested: whether another unit-file test objects to those lines.
 - Choice: state is compared before it is consumed, so a mismatched callback leaves the attempt usable and its cookie
   in place.
 - The heredoc refusal also covers `cat >>` of Go source.
+
+### NEEDS CLARIFICATION: T8 (12/5/26)
+
+T8's provider button would be blocked by the daemon's own Content-Security-Policy. No code was changed.
+
+Every browser-door response, the login page included, sends `form-action 'self'` (`render.go:59`). The button posts to
+`/login/oidc`, which answers `303` to the provider's authorization endpoint (contract step 5). Chromium applies
+`form-action` to the redirect that follows a form submission, so the browser would stop there. This comes from the CSP
+specification's known behaviour in Chromium; it was NOT tried in a browser here. The Go tests cannot see it.
+
+Checked: grep of `specs/021-oidc-signin-door/` and this plan directory for `form-action`, `CSP` and
+`Content-Security` finds nothing. `docs/security.md` "Response headers" states the exact header, and
+`render_test.go:418` asserts it.
+
+A human needs to choose:
+
+1. **Recommended.** `POST /login/oidc` answers `200` with a small page that sends the browser on (meta refresh plus a
+   link) instead of `303`. The CSP stays as it is, and it works whatever origins the provider redirects through.
+   Needs: contract step 5 and research R5 changed; the `303` assertions in the T7 and T7b tests changed (the plan
+   forbids that today); a new template and its path in "Files touched". The page then holds the authorization URL, so
+   state, nonce and challenge are in a page body: the "by design" exception has to cover that.
+2. `GET /login` on an OIDC door alone sends `form-action 'self' <issuer origin>`. Smaller, but it changes a documented
+   security header, and it still blocks a provider whose authorization endpoint, or any later redirect, is on another
+   origin.
+
+Either way, try the button in a real Chromium browser against the provider before the milestone closes.
