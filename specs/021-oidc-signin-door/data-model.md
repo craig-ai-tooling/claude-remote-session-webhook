@@ -34,7 +34,7 @@ leaves nothing cached and stamps the attempt time (60 s floor).
 | expiry | unix seconds | start + 10 min |
 | MAC | HMAC-SHA256 | key: shared secret; label `crswd oidc attempt v1`; covers all of the above and the config digest |
 
-State transitions: **issued** (start) → **consumed** (callback, state added to the consumed set) or **expired**.
+State transitions: issued (start) → consumed (callback, state added to the consumed set) or expired.
 A consumed or expired attempt refuses.
 
 ## ConsumedStates (memory)

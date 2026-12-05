@@ -34,7 +34,7 @@ Refusals: the uniform 401 (`refuseBrowser`). Audit: `login.oidc.start`.
 
 ## GET /login/oidc/callback
 
-Registered only when the built layer 1 contains an OIDC door. Cross-site is **admitted** (the provider's redirect is a
+Registered only when the built layer 1 contains an OIDC door. Cross-site is admitted (the provider's redirect is a
 cross-site navigation). In order:
 
 1. `s.logins.allow(sourceOf(r))` → refuse.
