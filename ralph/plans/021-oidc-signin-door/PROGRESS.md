@@ -25,6 +25,7 @@ finished work.
 |---|---|---|
 | T1 | `TestNewKeySetAtUsesTheGivenURLAndClient` | `internal/access/keys_test.go:673:14: undefined: newKeySetAt` |
 | T2 | `TestEmitAcceptsEveryDocumentedAction` (new rows) | `internal/audit/audit_test.go:361:9: undefined: audit.ActionLoginOIDCStart` |
+| T3 | `TestOIDCStartupRefusals`, `TestOIDCConfigFields`, `TestAccessAndOIDCRefuse`, `TestPasswordAndOIDCStart` | `internal/config/door_test.go:471:51: undefined: config.EnvOIDCIssuer` |
 
 ## Iterations
 
@@ -77,3 +78,24 @@ Only the two notebook files are in it.
 - `internal/audit/audit.go`: added `ActionLoginOIDCStart` and `ActionLoginOIDCCallback`; rows in `audit_test.go`.
 - `go test ./internal/audit/` ok. Pre-commit: `gofmt -l .` empty; build, vet, vet -tags tmux ok; quickstart vet shows
   only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`; `git status` lists only in-scope paths.
+
+### T3 (12/5/26): done
+
+- `config.go`: nine `EnvOIDC*` constants, nine `Config` fields, `loadOIDC`/`loadOIDCList`, Access+OIDC refusal in
+  `validateDoors`, issuer counted by `browserDoorAdmits` (so no warning, off-loopback allowed), redaction in `String()`.
+  `config.OIDCCallbackPath` is exported for httpapi. `file.go`: `Vars()`. `secret.go`: three keys; `secret_test.go` list.
+- New `oidc_test.go`; two tests appended to `door_test.go` (`withOIDC` helper lives in `oidc_test.go`).
+- `go test ./internal/config/ -run 'OIDC|Door|Secret'` ok. Pre-commit: gofmt empty; build, vet, vet -tags tmux ok;
+  quickstart vet only the accepted line; lint `0 issues.` (default cache); no `go.sum`; only in-scope paths.
+- Choices: the issuer's http carve-out is a loopback IP literal only (contract and research R10; FR-002 also says
+  `localhost`, which is refused). A lone `oidc_*` key outside the issuer/client ID/redirect group leaves the door off,
+  because the group rule names only those three.
+- `go test ./...` is RED after this commit, as the plan allows until T3b. Failing: config
+  `TestEnvExampleNamesEveryVariable`, `TestREADMEDocumentsEveryVariable`, `TestConfigExampleParsesAndCoversEveryKey`,
+  `TestUnitSetsOnlyVariablesTheDaemonReads`; httpapi `TestNoSettingIsUnclassified`, `TestEverySettingRendersAValue`,
+  `TestEverySecretKeyReportsItsPresence`. Every other package passes.
+- **T3b WILL NOT PASS AS WRITTEN.** `TestUnitSetsOnlyVariablesTheDaemonReads` (`deployexample_test.go:278`) requires
+  every variable in `deploy/crswd.example.service`. That file is not under "Files touched" and the test is not in the
+  plan's completeness list. T3b's Verify, T11 and F1 all need it green. Proposed, for a human to accept: add
+  `deploy/crswd.example.service` to the allowlist and to T3b, with the nine variables documented commented out.
+- The harness refuses heredocs holding Go braces and quotes (shell and python). Use Edit.

@@ -32,7 +32,10 @@ const (
 // under test. A list read out of the answer agrees with the answer by
 // construction, and "only shared_secret is classified" — the failure this task
 // names — has to be catchable here.
-var secretKeyNames = []string{"shared_secret", "access_allowed_emails", "dashboard_password"}
+var secretKeyNames = []string{
+	"shared_secret", "access_allowed_emails", "dashboard_password",
+	"oidc_client_secret", "oidc_allowed_subjects", "oidc_allowed_emails",
+}
 
 func TestIsSecretNamesBothSecretKeys(t *testing.T) {
 	t.Parallel()

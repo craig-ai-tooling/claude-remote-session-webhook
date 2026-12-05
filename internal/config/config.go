@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nctiggy/claude-remote-session-webhook/internal/harness"
 )
@@ -167,6 +168,20 @@ const (
 	// .env.example carries it verbatim.
 	EnvDashboardPassword = "CRSW_DASHBOARD_PASSWORD" //nolint:gosec // G101: an env var name, not a credential
 
+	// The OpenID Connect door (spec 021). Issuer, client ID and redirect URL are
+	// all-or-nothing, and a complete group needs at least one allowlist entry. It
+	// may stand beside the password door and never beside Access. The client
+	// secret is optional: without one the daemon is a public client.
+	EnvOIDCIssuer          = "CRSW_OIDC_ISSUER"
+	EnvOIDCClientID        = "CRSW_OIDC_CLIENT_ID"
+	EnvOIDCClientSecret    = "CRSW_OIDC_CLIENT_SECRET" //nolint:gosec // G101: an env var name, not a credential
+	EnvOIDCRedirectURL     = "CRSW_OIDC_REDIRECT_URL"  //nolint:gosec // G101: an env var name, not a credential
+	EnvOIDCName            = "CRSW_OIDC_NAME"
+	EnvOIDCAllowedSubjects = "CRSW_OIDC_ALLOWED_SUBJECTS"
+	EnvOIDCAllowedEmails   = "CRSW_OIDC_ALLOWED_EMAILS"
+	EnvOIDCRequiredAMR     = "CRSW_OIDC_REQUIRED_AMR"
+	EnvOIDCSessionMax      = "CRSW_OIDC_SESSION_MAX"
+
 	EnvMaxStreams = "CRSW_MAX_STREAMS"
 
 	// EnvPaneBound is the largest screen a capture may return, in lines (#41,
@@ -290,6 +305,21 @@ const (
 	// what an offline wordlist reaches, which is the bound worth having, and no
 	// operator who is pasting from a password manager notices it.
 	MinDashboardPasswordLen = 16
+
+	// MinOIDCClientSecretLen bounds the OIDC client secret when one is set.
+	MinOIDCClientSecretLen = 32
+
+	// The bounds on one OIDC sign-in. The default is the password door's cookie
+	// lifetime; the ceiling is short because a person switched off at the
+	// provider stays signed in until this runs out (FR-021).
+	DefaultOIDCSessionMax = 12 * time.Hour
+	minOIDCSessionMax     = 5 * time.Minute
+	maxOIDCSessionMax     = 24 * time.Hour
+
+	// OIDCCallbackPath is the one path a redirect URL may name.
+	OIDCCallbackPath = "/login/oidc/callback"
+
+	maxOIDCNameLen = 40
 
 	// DefaultRootName is joined to $HOME. Never $HOME itself, which would make
 	// the allowlist decorative — SSH keys, cloud credentials and browser
@@ -641,6 +671,25 @@ type Config struct {
 	// or returned in an error — not even its length.
 	DashboardPassword []byte
 
+	// OIDCIssuer is the provider's issuer exactly as configured, because it is
+	// compared byte for byte. Empty means no OIDC door, and therefore no OIDC
+	// route and no outbound request.
+	OIDCIssuer   string
+	OIDCClientID string
+	// OIDCClientSecret is a secret; empty means a public client.
+	OIDCClientSecret []byte
+	OIDCRedirectURL  string
+	// OIDCName labels the sign-in control. Defaults to the issuer's host.
+	OIDCName string
+	// The two allowlists name who may run code on this host, so both are secret.
+	// Emails are held lower-cased.
+	OIDCAllowedSubjects []string
+	OIDCAllowedEmails   []string
+	// OIDCRequiredAMR is every authentication method a sign-in must carry.
+	OIDCRequiredAMR []string
+	// OIDCSessionMax is the longest one sign-in lasts.
+	OIDCSessionMax time.Duration
+
 	// MaxStreams bounds concurrent live-output streams, which are the one thing
 	// a browser can hold open indefinitely.
 	MaxStreams int
@@ -709,10 +758,16 @@ func (c Config) String() string {
 	if len(c.DashboardPassword) > 0 {
 		password = "<redacted>"
 	}
-	return fmt.Sprintf("config{shared_secret:<redacted> roots:%v listen:%q max_sessions:%d create_rate_per_min:%d max_body_bytes:%d access_enabled:%t access_team_domain:%q access_aud:%q allowed_emails:%d dashboard_password:%s max_streams:%d start_commands:%v}",
+	oidcSecret := "unset"
+	if len(c.OIDCClientSecret) > 0 {
+		oidcSecret = "<redacted>"
+	}
+	return fmt.Sprintf("config{shared_secret:<redacted> roots:%v listen:%q max_sessions:%d create_rate_per_min:%d max_body_bytes:%d access_enabled:%t access_team_domain:%q access_aud:%q allowed_emails:%d dashboard_password:%s max_streams:%d start_commands:%v oidc_issuer:%q oidc_client_id:%q oidc_client_secret:%s oidc_redirect_url:%q oidc_name:%q oidc_allowed_subjects:%d oidc_allowed_emails:%d}",
 		c.Roots, c.Listen, c.MaxSessions, c.CreateRatePerMin, c.MaxBodyBytes,
 		c.AccessEnabled, c.AccessTeamDomain, c.AccessAUD, len(c.AccessAllowedEmails),
-		password, c.MaxStreams, c.StartCommands)
+		password, c.MaxStreams, c.StartCommands,
+		c.OIDCIssuer, c.OIDCClientID, oidcSecret, c.OIDCRedirectURL, c.OIDCName,
+		len(c.OIDCAllowedSubjects), len(c.OIDCAllowedEmails))
 }
 
 // GoString mirrors String, so %#v is not a way around the redaction.
@@ -939,21 +994,25 @@ func loadWith(getenv func(string) string, file *File, warn io.Writer, o loadOpti
 	if err != nil {
 		return nil, err
 	}
+	oidc, err := loadOIDC(getenv)
+	if err != nil {
+		return nil, err
+	}
 	// After the group check, so that teamDomain standing for "Access is
 	// configured" is a fact rather than an assumption: all three or none of them
 	// is already true by the time this asks.
-	if err := validateDoors(accessEnabled, teamDomain, dashboardPassword, o.accessBypassed); err != nil {
+	if err := validateDoors(accessEnabled, teamDomain, dashboardPassword, oidc.issuer, o.accessBypassed); err != nil {
 		return nil, err
 	}
 	// Read after the two checks above rather than beside the other bounds, which
 	// is where it used to sit: what a listen address is allowed to be now depends
 	// on whether anybody can get through the browser door, and that is not a fact
 	// until the group check and the selection have both had their say (M12/T002).
-	listen, err := loadListen(getenv, browserDoorAdmits(teamDomain, dashboardPassword))
+	listen, err := loadListen(getenv, browserDoorAdmits(teamDomain, dashboardPassword, oidc.issuer))
 	if err != nil {
 		return nil, err
 	}
-	if !browserDoorAdmits(teamDomain, dashboardPassword) && !o.accessBypassed {
+	if !browserDoorAdmits(teamDomain, dashboardPassword, oidc.issuer) && !o.accessBypassed {
 		if err := warnNoIdentityProvider(warn); err != nil {
 			return nil, err
 		}
@@ -990,6 +1049,15 @@ func loadWith(getenv func(string) string, file *File, warn io.Writer, o loadOpti
 		AccessAUD:           aud,
 		AccessAllowedEmails: emails,
 		DashboardPassword:   dashboardPassword,
+		OIDCIssuer:          oidc.issuer,
+		OIDCClientID:        oidc.clientID,
+		OIDCClientSecret:    oidc.clientSecret,
+		OIDCRedirectURL:     oidc.redirectURL,
+		OIDCName:            oidc.name,
+		OIDCAllowedSubjects: oidc.subjects,
+		OIDCAllowedEmails:   oidc.emails,
+		OIDCRequiredAMR:     oidc.requiredAMR,
+		OIDCSessionMax:      oidc.sessionMax,
 		MaxStreams:          maxStreams,
 		PaneBound:           paneBound,
 		SessionLifetime:     lifetime,
@@ -1635,8 +1703,8 @@ func defaultRoot(getenv func(string) string, warn io.Writer) ([]ApprovedRoot, er
 func warnNoIdentityProvider(warn io.Writer) error {
 	banner := fmt.Sprintf(
 		"crswd: no identity provider configured (%s, %s, %s) — the API works, the dashboard admits nobody.\n"+
-			"crswd: configure all three to enable the dashboard, or set %s for a daemon that is not behind Cloudflare. See docs/auth-and-sessions.md.\n",
-		EnvAccessTeamDomain, EnvAccessAUD, EnvAccessAllowedEmails, EnvDashboardPassword)
+			"crswd: configure all three to enable the dashboard, or set %s or %s for a daemon that is not behind Cloudflare. See docs/auth-and-sessions.md.\n",
+		EnvAccessTeamDomain, EnvAccessAUD, EnvAccessAllowedEmails, EnvDashboardPassword, EnvOIDCIssuer)
 
 	if _, err := io.WriteString(warn, banner); err != nil {
 		return fmt.Errorf("emit the absent-identity-provider warning: %w", err)
@@ -1688,7 +1756,7 @@ func resolveRoot(path string) (ApprovedRoot, error) {
 }
 
 // browserDoorAdmits reports whether layer 1 has anybody to let in: Cloudflare
-// Access, or the password door beside it.
+// Access, the password door, or an OpenID Connect provider.
 //
 // One predicate rather than the same pair of comparisons written twice, for the
 // reason IsSecret is one predicate — its two callers decide different things
@@ -1700,8 +1768,8 @@ func resolveRoot(path string) (ApprovedRoot, error) {
 // It is deliberately not told about the development bypass. That build
 // authenticates nobody, so it has nobody to admit in the sense that matters
 // here, and internal/access refuses a non-loopback listener under it anyway.
-func browserDoorAdmits(teamDomain string, password []byte) bool {
-	return teamDomain != "" || len(password) > 0
+func browserDoorAdmits(teamDomain string, password []byte, oidcIssuer string) bool {
+	return teamDomain != "" || len(password) > 0 || oidcIssuer != ""
 }
 
 // loadListen bounds where the daemon may bind (FR-005).
@@ -1751,8 +1819,8 @@ func loadListen(getenv func(string) string, doorAdmits bool) (string, error) {
 		// them: this is a startup error to a terminal, not an HTTP response, so
 		// there is no stranger here to tell anything to.
 		return "", fmt.Errorf(
-			"%s host %q is not loopback and this daemon's dashboard admits nobody: configure %s (with %s and %s) or %s before binding off loopback, or keep the listener on loopback and reach it through the tunnel; refusing to start",
-			EnvListen, host, EnvAccessTeamDomain, EnvAccessAUD, EnvAccessAllowedEmails, EnvDashboardPassword)
+			"%s host %q is not loopback and this daemon's dashboard admits nobody: configure %s (with %s and %s), %s or %s before binding off loopback, or keep the listener on loopback and reach it through the tunnel; refusing to start",
+			EnvListen, host, EnvAccessTeamDomain, EnvAccessAUD, EnvAccessAllowedEmails, EnvDashboardPassword, EnvOIDCIssuer)
 	}
 
 	n, err := strconv.Atoi(port)
@@ -1885,6 +1953,127 @@ func loadDashboardPassword(getenv func(string) string) ([]byte, error) {
 	return []byte(v), nil
 }
 
+// oidcSettings is the loaded OpenID Connect group, held together so loadWith
+// takes one value rather than nine.
+type oidcSettings struct {
+	issuer, clientID, redirectURL, name string
+	clientSecret                        []byte
+	subjects, emails, requiredAMR       []string
+	sessionMax                          time.Duration
+}
+
+// loadOIDC reads the nine OIDC settings (spec 021, research R10). Its errors
+// name the variable and the rule and never the value: three of the nine are
+// secrets, and a URL may carry credentials in it.
+func loadOIDC(getenv func(string) string) (oidcSettings, error) {
+	none := oidcSettings{}
+	s := oidcSettings{
+		issuer:      strings.TrimSpace(getenv(EnvOIDCIssuer)),
+		clientID:    strings.TrimSpace(getenv(EnvOIDCClientID)),
+		redirectURL: strings.TrimSpace(getenv(EnvOIDCRedirectURL)),
+		name:        strings.TrimSpace(getenv(EnvOIDCName)),
+	}
+
+	var missing []string
+	for _, v := range []struct{ name, value string }{
+		{EnvOIDCIssuer, s.issuer}, {EnvOIDCClientID, s.clientID}, {EnvOIDCRedirectURL, s.redirectURL},
+	} {
+		if v.value == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	if len(missing) > 0 && len(missing) < 3 {
+		return none, fmt.Errorf("%s, %s and %s are all-or-nothing and %s is not set; refusing to start",
+			EnvOIDCIssuer, EnvOIDCClientID, EnvOIDCRedirectURL, strings.Join(missing, " and "))
+	}
+
+	if utf8.RuneCountInString(s.name) > maxOIDCNameLen ||
+		strings.ContainsFunc(s.name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return none, fmt.Errorf("%s must be at most %d printable characters; refusing to start", EnvOIDCName, maxOIDCNameLen)
+	}
+
+	if s.issuer != "" {
+		u, err := url.Parse(s.issuer)
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(s.issuer, "#") {
+			return none, fmt.Errorf("%s must be a URL such as https://id.example.com, carrying no credentials, query or fragment; refusing to start", EnvOIDCIssuer)
+		}
+		// The rule loadTeamDomain applies, for its reason: only an IP literal says
+		// a plain-text request stays on this host.
+		ip := net.ParseIP(u.Hostname())
+		if u.Scheme != "https" && (u.Scheme != "http" || ip == nil || !ip.IsLoopback()) {
+			return none, fmt.Errorf("%s must be https://, or http:// on a loopback IP literal such as 127.0.0.1; refusing to start", EnvOIDCIssuer)
+		}
+		// The default is not held to the bound above: it is the operator's own host.
+		if s.name == "" {
+			s.name = u.Host
+		}
+	}
+
+	if s.redirectURL != "" {
+		u, err := url.Parse(s.redirectURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != OIDCCallbackPath {
+			return none, fmt.Errorf("%s must be an absolute http or https URL whose path is %s; refusing to start", EnvOIDCRedirectURL, OIDCCallbackPath)
+		}
+	}
+
+	if v := getenv(EnvOIDCClientSecret); v != "" {
+		if len(v) < MinOIDCClientSecretLen {
+			return none, fmt.Errorf("%s is shorter than the required %d characters; refusing to start", EnvOIDCClientSecret, MinOIDCClientSecretLen)
+		}
+		s.clientSecret = []byte(v)
+	}
+
+	var err error
+	if s.subjects, err = loadOIDCList(getenv, EnvOIDCAllowedSubjects); err != nil {
+		return none, err
+	}
+	if s.emails, err = loadOIDCList(getenv, EnvOIDCAllowedEmails); err != nil {
+		return none, err
+	}
+	for i, address := range s.emails {
+		if strings.ContainsFunc(address, unicode.IsSpace) {
+			return none, fmt.Errorf("%s entry %d contains whitespace; separate addresses with %q; refusing to start", EnvOIDCAllowedEmails, i+1, emailListSeparator)
+		}
+		s.emails[i] = strings.ToLower(address)
+	}
+	if s.issuer != "" && len(s.subjects) == 0 && len(s.emails) == 0 {
+		return none, fmt.Errorf("%s is set and %s and %s are both empty, so nobody could sign in; refusing to start",
+			EnvOIDCIssuer, EnvOIDCAllowedSubjects, EnvOIDCAllowedEmails)
+	}
+
+	if s.requiredAMR, err = loadOIDCList(getenv, EnvOIDCRequiredAMR); err != nil {
+		return none, err
+	}
+	for i, token := range s.requiredAMR {
+		if strings.Trim(token, "abcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
+			return none, fmt.Errorf("%s entry %d is not a method name made of a-z, 0-9, _ and -; refusing to start", EnvOIDCRequiredAMR, i+1)
+		}
+	}
+
+	if s.sessionMax, err = loadDuration(getenv, EnvOIDCSessionMax, DefaultOIDCSessionMax); err != nil {
+		return none, err
+	}
+	if s.sessionMax < minOIDCSessionMax || s.sessionMax > maxOIDCSessionMax {
+		return none, fmt.Errorf("%s must be between %s and %s; refusing to start", EnvOIDCSessionMax, minOIDCSessionMax, maxOIDCSessionMax)
+	}
+	return s, nil
+}
+
+// loadOIDCList splits a comma list, refusing an empty entry.
+func loadOIDCList(getenv func(string) string, name string) ([]string, error) {
+	raw := strings.TrimSpace(getenv(name))
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	for i := range parts {
+		if parts[i] = strings.TrimSpace(parts[i]); parts[i] == "" {
+			return nil, fmt.Errorf("%s contains an empty entry; refusing to start", name)
+		}
+	}
+	return parts, nil
+}
+
 // loadBool reads an on/off setting, off when unset.
 //
 // A value that is neither is a startup failure rather than a false, which is the
@@ -1986,8 +2175,20 @@ func validateAccessGroup(teamDomain, aud string, emails []string, bypassed bool)
 // The refusal is a startup error to a terminal rather than an HTTP response, so
 // it may name which two settings collided. It names the *variables* and never a
 // value, because one of the two is a live credential.
-func validateDoors(accessEnabled bool, teamDomain string, password []byte, bypassed bool) error {
+func validateDoors(accessEnabled bool, teamDomain string, password []byte, oidcIssuer string, bypassed bool) error {
 	accessConfigured := accessEnabled || teamDomain != ""
+
+	// Access stands alone. The password and OIDC doors may share a daemon
+	// (spec 021, FR-006).
+	if oidcIssuer != "" && accessConfigured {
+		named := EnvAccessTeamDomain
+		if accessEnabled {
+			named = EnvAccessEnabled
+		}
+		return fmt.Errorf(
+			"%s and %s each configure the browser door and Access stands alone: unset whichever you did not mean; refusing to start rather than choosing for you",
+			named, EnvOIDCIssuer)
+	}
 
 	if len(password) > 0 && accessConfigured {
 		// Whichever of the two the operator used to configure Access, so the

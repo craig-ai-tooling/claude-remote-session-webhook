@@ -444,6 +444,55 @@ func TestTheClosedDoorBannerNamesBothDoors(t *testing.T) {
 	assertUnspoken(t, open.String(), "the startup output")
 }
 
+// TestAccessAndOIDCRefuse: Access beside OIDC is two doors (FR-006), however
+// Access was spelled.
+func TestAccessAndOIDCRefuse(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		with  func(map[string]string)
+		named string
+	}{
+		{"access values", func(p map[string]string) { withAccess(p) }, config.EnvAccessTeamDomain},
+		{"access declared", func(p map[string]string) { withAccess(p)[config.EnvAccessEnabled] = "true" }, config.EnvAccessEnabled},
+		{"access declared, not configured", func(p map[string]string) { p[config.EnvAccessEnabled] = "true" }, config.EnvAccessEnabled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			pairs := withOIDC(doorEnv(t))
+			tc.with(pairs)
+
+			_, err := config.LoadFrom(env(pairs), io.Discard, config.WithoutConfigFile())
+			if err == nil {
+				t.Fatal("LoadFrom() started with Access and OIDC both configured")
+			}
+			for _, want := range []string{tc.named, config.EnvOIDCIssuer, "each configure the browser door", "refusing to start"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestPasswordAndOIDCStart: the one pair of doors that is accepted (FR-006).
+func TestPasswordAndOIDCStart(t *testing.T) {
+	t.Parallel()
+
+	pairs := withOIDC(doorEnv(t))
+	pairs[config.EnvDashboardPassword] = goodPassword
+
+	cfg, err := config.LoadFrom(env(pairs), io.Discard, config.WithoutConfigFile())
+	if err != nil {
+		t.Fatalf("LoadFrom() refused a password beside OIDC: %v", err)
+	}
+	if len(cfg.DashboardPassword) == 0 || cfg.OIDCIssuer == "" {
+		t.Errorf("password door = %t, oidc door = %t, want both", len(cfg.DashboardPassword) > 0, cfg.OIDCIssuer != "")
+	}
+}
+
 // assertUnspoken fails if a live credential reached text this daemon writes.
 func assertUnspoken(t *testing.T, text, where string) {
 	t.Helper()
