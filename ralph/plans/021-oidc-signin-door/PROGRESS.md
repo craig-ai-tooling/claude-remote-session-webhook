@@ -30,6 +30,7 @@ finished work.
 | T1 | `TestNewKeySetAtUsesTheGivenURLAndClient` | `internal/access/keys_test.go:673:14: undefined: newKeySetAt` |
 | T2 | `TestEmitAcceptsEveryDocumentedAction` (new rows) | `internal/audit/audit_test.go:361:9: undefined: audit.ActionLoginOIDCStart` |
 | T3 | `TestOIDCStartupRefusals`, `TestOIDCConfigFields`, `TestAccessAndOIDCRefuse`, `TestPasswordAndOIDCStart` | `internal/config/door_test.go:471:51: undefined: config.EnvOIDCIssuer` |
+| T4 | `TestOIDCDiscovery`, `TestOIDCAuthorizeURL`, `TestNewOIDCRefusesAnUnusableConfiguration` | `internal/access/oidc_test.go:31:48: undefined: OIDCVerifier` |
 
 ## Iterations
 
@@ -133,3 +134,15 @@ Not tested: whether another unit-file test objects to those lines.
 - `go test ./internal/config/ ./internal/httpapi/` ok; `go test ./...` ok in every package.
 - Pre-commit: gofmt empty; build, vet, vet -tags tmux ok; quickstart vet shows only the accepted line; lint
   `0 issues.` (default cache, as in T1); no `go.sum`; only in-scope paths.
+
+### T4 (12/5/26): done
+
+- New `internal/access/oidc.go`: `OIDCConfig` (Issuer, ClientID, RedirectURL), `NewOIDC`, `AuthorizeURL`, lazy cached
+  `discover`, `ErrOIDCDiscovery`, and the bounded no-redirect client. New `oidc_test.go`.
+- `go test ./internal/access/ -run OIDC` and `go test ./internal/access/` ok. Pre-commit: gofmt empty; build, vet,
+  vet -tags tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache); no `go.sum`.
+- For T5: add `ClientSecret` to `OIDCConfig`. `v.do(req)` returns status and body under the 64 KiB cap; `v.client`
+  is the client to give `newKeySetAt` with `md.JWKSURI`; `v.clock` is swappable in tests. `trustedURL` is the
+  https-or-loopback check. Test helpers: `newTestOIDC`, `newDiscoveryServer`, `discoveryDoc`, `serveDoc`.
+  `discover` holds `v.mu` across its fetch, so do not call it with that lock held.
+
