@@ -12,6 +12,13 @@ finished work.
 - `internal/httpapi` tests cannot import `internal/access` test helpers. T7 builds its own small RSA/JWT minting
   helper with the standard library.
 
+## Decisions after planning
+
+- 12/5/26, after the T1 block: the proposal was close; taken in a smaller form. `newKeySet(teamDomain, clk)` keeps its
+  signature and validation and calls a new `newKeySetAt(url, client, clk)`. No existing test changes. T1 reopened.
+- 12/5/26: headless mode refuses `safe-commit.sh`. PROMPT.md now commits with `git add <path>` by name and
+  `git commit`; the gitleaks hook still runs.
+
 ## Failing-before evidence
 
 | Task | Test | Failure line before the change |

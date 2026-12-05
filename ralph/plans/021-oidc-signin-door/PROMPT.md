@@ -68,8 +68,10 @@ Use this for an ambiguity in the plan or spec, and for an outside cause such as 
    files you created.
 3. Append a `NEEDS CLARIFICATION` entry to PROGRESS.md saying what is unclear and what you checked.
 4. Change the task's box to `- [!]` in IMPLEMENTATION_PLAN.md.
-5. Commit those two files with `~/code/ai-lawnmower/loop/safe-commit.sh "$PWD" -m "chore(ralph): block <task ID>" -- ralph/plans/021-oidc-signin-door/IMPLEMENTATION_PLAN.md ralph/plans/021-oidc-signin-door/PROGRESS.md`.
-6. Stop.
+5. Run `git add ralph/plans/021-oidc-signin-door/IMPLEMENTATION_PLAN.md`.
+6. Run `git add ralph/plans/021-oidc-signin-door/PROGRESS.md`.
+7. Run `git commit -m "chore(ralph): block <task ID>"`.
+8. Stop.
 
 ## Finish an iteration
 
@@ -79,21 +81,13 @@ Use this for an ambiguity in the plan or spec, and for an outside cause such as 
 3. Change the task's `- [ ]` to `- [x]` in `ralph/plans/021-oidc-signin-door/IMPLEMENTATION_PLAN.md`.
 4. Append to `ralph/plans/021-oidc-signin-door/PROGRESS.md` under "Iterations": the task ID, what you changed, the
    commands you ran and their results, and anything the next iteration would otherwise rediscover.
-5. Commit with `~/code/ai-lawnmower/loop/safe-commit.sh "$PWD" -m "<type>(<scope>): <task ID> <summary>" -- <each path you touched, by name>`.
-   Include IMPLEMENTATION_PLAN.md and PROGRESS.md in the path list. If safe-commit exits non-zero, nothing was
-   committed: fix the cause and run it again.
-6. Stop. Do not start another task.
-
-## If safe-commit cannot be reached
-
-1. Record in PROGRESS.md that safe-commit could not be run, and why.
-2. Run `git add <path>` once for each path you touched, by name.
-3. Run `git commit -m "<type>(<scope>): <task ID> <summary>"`.
-4. Stop.
+5. Run `git add <path>` once for each path you touched, by name, including IMPLEMENTATION_PLAN.md and PROGRESS.md.
+6. Run `git commit -m "<type>(<scope>): <task ID> <summary>"`. The gitleaks pre-commit hook runs; if it refuses, fix the cause and commit again.
+7. Stop. Do not start another task.
 
 ## Completion
 
 1. When every task in IMPLEMENTATION_PLAN.md is `- [x]`, run `go test ./...` and confirm it exits 0.
 2. Append a line containing exactly the loop's completion sentinel, `RALPH_` followed by `COMPLETE`, to PROGRESS.md.
-3. Commit PROGRESS.md with safe-commit as in step 5 of "Finish an iteration".
+3. Run `git add ralph/plans/021-oidc-signin-door/PROGRESS.md`, then `git commit -m "chore(ralph): 021 complete"`.
 4. Stop.
