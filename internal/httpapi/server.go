@@ -498,8 +498,15 @@ func verifiedLayer1(cfg *config.Config) (layer1, error) {
 		}
 		return d, nil
 
+	case cfg.OIDCIssuer != "":
+		d, err := newOIDCDoor(cfg.SharedSecret, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
+
 	default:
-		// Neither configured means a dashboard that admits nobody, rather than a
+		// None configured means a dashboard that admits nobody, rather than a
 		// daemon that will not start (#70). The API is untouched — it has never had
 		// anything to do with layer 1.
 		return closedDoor{}, nil
@@ -913,9 +920,9 @@ func newServer(
 	for _, a := range assets {
 		s.handleBrowser(a.pattern, audit.ActionDashboardAsset, s.serveAsset(a))
 	}
-	// The sign-in page and the form it posts (M12/T004), and the only two routes
-	// this daemon ever registers in front of layer 1 — see login.go for what makes
-	// that safe.
+	// The sign-in page, the form it posts (M12/T004) and the provider sign-in's
+	// two routes (spec 021): the only routes this daemon ever registers in front
+	// of layer 1 — see login.go and oidclogin.go for what makes that safe.
 	//
 	// **Registered only when the password door is the layer 1 this server was
 	// actually built with**, which is what this assertion asks. Not "the Config
@@ -936,10 +943,18 @@ func newServer(
 	// layer 1: it goes through handleAction like every other mutating browser
 	// route, because by the time it runs the caller holds the credential the other
 	// two exist to produce. See logout.go.
-	if door, ok := passwordDoorOf(browser); ok {
+	password, hasPassword := passwordDoorOf(browser)
+	provider, hasOIDC := oidcDoorOf(browser)
+	if hasPassword || hasOIDC {
 		s.handleLogin(patternLoginPage, audit.ActionLoginView, s.loginPage)
-		s.handleLogin(patternLoginSubmit, audit.ActionLoginSubmit, s.login(door))
-		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(door))
+	}
+	if hasPassword {
+		s.handleLogin(patternLoginSubmit, audit.ActionLoginSubmit, s.login(password))
+		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(password))
+	}
+	if hasOIDC {
+		s.handleLogin(patternOIDCStart, audit.ActionLoginOIDCStart, s.oidcStart(provider))
+		s.handleLogin(patternOIDCCallback, audit.ActionLoginOIDCCallback, s.oidcCallback())
 	}
 	s.handleUnrouted()
 	return s, nil
@@ -1505,7 +1520,7 @@ func mayBindOffLoopback(cfg *config.Config, door layer1) bool {
 	if _, closed := door.(closedDoor); closed {
 		return false
 	}
-	return cfg.AccessTeamDomain != "" || len(cfg.DashboardPassword) > 0
+	return cfg.AccessTeamDomain != "" || len(cfg.DashboardPassword) > 0 || cfg.OIDCIssuer != ""
 }
 
 // assertBindAddress re-checks the configured address (FR-005).

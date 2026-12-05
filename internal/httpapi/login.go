@@ -5,7 +5,8 @@ package httpapi
 // post that turns knowing the configured secret into the cookie password.go
 // verifies on every request afterwards.
 //
-// **These are the only two routes on this daemon in front of layer 1.** Every
+// **These and oidclogin.go's two are the only routes on this daemon in front of
+// layer 1.** Every
 // other route on the browser door is registered through handleBrowser or
 // handleAction and cannot be reached without a verified operator; these cannot
 // be reached *with* one, because their whole purpose is to produce the

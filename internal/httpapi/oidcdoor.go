@@ -95,6 +95,9 @@ type oidcDoor struct {
 	// allowlist is not re-read per request.
 	configDigest string
 
+	// provider is the one client of the configured issuer.
+	provider *access.OIDCVerifier
+
 	clock clock
 
 	// mu guards consumed: each spent state, kept until its attempt would have
@@ -116,7 +119,19 @@ func newOIDCDoor(secret []byte, cfg *config.Config) (*oidcDoor, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Calls nobody: a provider that is down must not stop the daemon.
+	provider, err := access.NewOIDC(access.OIDCConfig{
+		Issuer:       cfg.OIDCIssuer,
+		ClientID:     cfg.OIDCClientID,
+		RedirectURL:  cfg.OIDCRedirectURL,
+		ClientSecret: cfg.OIDCClientSecret,
+		RequiredAMR:  cfg.OIDCRequiredAMR,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build the OIDC provider client: %w", err)
+	}
 	return &oidcDoor{
+		provider:     provider,
 		key:          append([]byte(nil), secret...),
 		issuer:       cfg.OIDCIssuer,
 		sessionMax:   cfg.OIDCSessionMax,
@@ -374,6 +389,13 @@ func (d *oidcDoor) verifySignIn(value string) error {
 		return errOIDCSignInMismatch
 	}
 	return nil
+}
+
+// oidcDoorOf is passwordDoorOf for this door, asking the built door and never
+// the Config for the same reason.
+func oidcDoorOf(door layer1) (*oidcDoor, bool) {
+	d, ok := door.(*oidcDoor)
+	return d, ok
 }
 
 // setOIDCCookie is the one place this door's cookie attributes are written, so an

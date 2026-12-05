@@ -33,6 +33,7 @@ finished work.
 | T4 | `TestOIDCDiscovery`, `TestOIDCAuthorizeURL`, `TestNewOIDCRefusesAnUnusableConfiguration` | `internal/access/oidc_test.go:31:48: undefined: OIDCVerifier` |
 | T5 | `TestOIDCExchange`, `TestOIDCVerifyIDToken` | `internal/access/oidc_test.go:336:18: v.Exchange undefined (type *OIDCVerifier has no field or method Exchange)` |
 | T6 | `TestOIDCAttemptCookie`, `TestOIDCSignInCookie`, `TestOIDCSignInEndsWhenConfigChanges` and the rest of `oidcdoor_test.go` | `internal/httpapi/oidcdoor_test.go:36:12: undefined: newOIDCDoor` |
+| T7 | `TestOIDCRoutesExistOnlyWithAnOIDCDoor`, `TestOIDCStartRefusesCrossSite`, `TestOIDCStartSendsPKCEStateNonce` | `internal/httpapi/oidclogin_test.go:75:44: undefined: pathOIDCStart` |
 
 ## Iterations
 
@@ -176,3 +177,19 @@ Not tested: whether another unit-file test objects to those lines.
 - `TestOIDCAttemptChallengeIsS256` and `TestOIDCCookiesAreSecureOverTLS` were added after `oidcdoor.go`, so they have no
   failing-before line of their own.
 - Lint (gosec G124) flags `http.Cookie` literals in tests: use `requestCookie(name, value)`.
+
+### T7 (12/5/26): done
+
+- New `internal/httpapi/oidclogin.go` (start handler, stub callback) and `oidclogin_test.go`.
+- `oidcdoor.go`: the door now holds `provider *access.OIDCVerifier`; added `oidcDoorOf`. `server.go`: `verifiedLayer1`
+  builds the door, `GET /login` and the two routes registered, `mayBindOffLoopback` counts the issuer.
+- `go test ./internal/httpapi/` ok; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags tmux ok;
+  quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`.
+- For T7b: replace `oidcCallback()` and delete `errOIDCCallbackUnfinished`; it needs the door argument. The door still
+  holds no allowlist. The stub spends no budget; the real one must. Test helpers: `newOIDCProvider` (metadata only,
+  needs token and keys endpoints), `newOIDCDaemon`, `start`. The RSA/JWT minting helper is not written yet (lint
+  refuses an unused one). The verifier's clock is the host's, so mint tokens against `time.Now()`.
+- For T8: an OIDC-only daemon's `GET /login` still renders the password form, and `POST /logout` is not registered
+  there yet.
+- For T10: with password and OIDC both set, `verifiedLayer1` currently builds the password door alone.
+- A `$VAR` in a Bash command is refused by the harness. Write paths out.
