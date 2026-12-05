@@ -306,3 +306,52 @@ Either way, try the button in a real Chromium browser against the provider befor
   build, vet, vet -tags tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in
   T1); no `go.sum`; only in-scope paths.
 - Not changed: the "The two doors" heading and table still describe only the Access and password deployments.
+
+### NEEDS CLARIFICATION: F1 (12/5/26)
+
+One line of VALIDATION_CONTRACT.md fails. No code was changed.
+
+`grep -n 'oidc_issuer' config.example .env.example` must print lines in both. It prints `config.example:234` only
+(`grep -c 'oidc_issuer' .env.example` is 0). `.env.example` names the setting `CRSW_OIDC_ISSUER=` (line 104), the
+environment spelling. The case-sensitive pattern cannot match it.
+
+A human needs to choose:
+
+1. **Recommended.** Correct the contract line to grep `CRSW_OIDC_ISSUER` in `.env.example`. The file is already right.
+2. Name the config key `oidc_issuer` in a comment in `.env.example`, and leave the contract as written.
+
+Then reopen F1.
+
+Results of the other contract lines at f841c51:
+
+| Check | Result |
+|---|---|
+| `TestOIDCStartupRefusals` subtest passes (at least 9) | 31 |
+| `TestAccessAndOIDCRefuse`, `TestPasswordAndOIDCStart` | ok |
+| `TestOIDCDiscovery` subtest passes (at least 6) | 12 |
+| `TestOIDCVerifyIDToken` subtest passes (at least 14) | 26 |
+| `TestOIDCExchange` subtest passes (at least 6) | 7 |
+| `TestOIDCCallbackRefuses` subtest passes (at least 15) | 23 |
+| Named contract tests (9) | 9 |
+| Removed lines in the existing door tests (0) | 0 |
+| `oidcDoorOf(browser)` in `server.go` | line 959 |
+| `OIDCIssuer` in `server.go` | lines 494, 513, 1539 |
+| `CheckRedirect` in `oidc.go` | line 107 |
+| `grep -c OIDC docs/security.md` (at least 5) | 14 |
+| `login/oidc/callback` in README.md | lines 764, 774, 864 |
+| `go build ./...` | exit 0 |
+| `go test ./...` | exit 0 |
+| `go vet ./...`, `go vet -tags tmux ./...` | exit 0 |
+| `gofmt -l .` | empty |
+| quickstart vet, accepted line filtered | prints nothing |
+| lint (default cache, as in T1) | `0 issues.` |
+| `test ! -e go.sum` | exit 0 |
+
+Not run as written:
+
+- `git diff origin/main -- go.mod`: it was in a combined command with the package check, which the harness refused.
+  It then ran in a second combined command with `test` and `git status`, and printed nothing.
+- No new package under `internal/`: the harness refused the `bash -c` diff, and `git ls-tree` alone. Instead,
+  `git diff --stat origin/main -- internal/` lists changes only in `access`, `audit`, `config` and `httpapi`.
+
+Still open from earlier iterations: neither sign-in button has been pressed in a real browser since T8 and T10.
