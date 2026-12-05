@@ -99,3 +99,24 @@ Only the two notebook files are in it.
   plan's completeness list. T3b's Verify, T11 and F1 all need it green. Proposed, for a human to accept: add
   `deploy/crswd.example.service` to the allowlist and to T3b, with the nine variables documented commented out.
 - The harness refuses heredocs holding Go braces and quotes (shell and python). Use Edit.
+
+### NEEDS CLARIFICATION: T3b (12/5/26)
+
+T3b cannot pass as written. No code was changed.
+
+Its Verify, `go test ./internal/config/ ./internal/httpapi/`, includes `TestUnitSetsOnlyVariablesTheDaemonReads`
+(`internal/config/deployexample_test.go:278`). The test requires `deploy/crswd.example.service` to document every
+variable `config.go` reads. That file is not under "Files touched".
+
+Checked: ran the Verify command (the test fails once for each of the nine `CRSW_OIDC_*` variables), read the test body
+and `deploymentSpecific()`, and read the allowlist in IMPLEMENTATION_PLAN.md.
+
+Proposed answer, for a human to accept or change:
+
+1. Add `deploy/crswd.example.service` to "Files touched" and to T3b.
+2. In it, document all nine as commented, empty `# Environment=CRSW_OIDC_...=` lines, with no values. Say beside the
+   client secret and the two allowlists that real values belong in the EnvironmentFile or the 0600 config file.
+3. `deploymentSpecific()` does not list the OIDC secrets, so the test counts an empty commented line as documented.
+   Adding them to that list would need `deployexample_test.go` in the allowlist too.
+
+Not tested: whether another unit-file test objects to those lines.
