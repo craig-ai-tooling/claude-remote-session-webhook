@@ -34,6 +34,7 @@ finished work.
 | T5 | `TestOIDCExchange`, `TestOIDCVerifyIDToken` | `internal/access/oidc_test.go:336:18: v.Exchange undefined (type *OIDCVerifier has no field or method Exchange)` |
 | T6 | `TestOIDCAttemptCookie`, `TestOIDCSignInCookie`, `TestOIDCSignInEndsWhenConfigChanges` and the rest of `oidcdoor_test.go` | `internal/httpapi/oidcdoor_test.go:36:12: undefined: newOIDCDoor` |
 | T7 | `TestOIDCRoutesExistOnlyWithAnOIDCDoor`, `TestOIDCStartRefusesCrossSite`, `TestOIDCStartSendsPKCEStateNonce` | `internal/httpapi/oidclogin_test.go:75:44: undefined: pathOIDCStart` |
+| T7b | `TestOIDCCallbackRefuses`, `TestOIDCCallbackAdmitsBySubjectAndByEmail`, `TestOIDCLeaksNothing`, `TestOIDCOutboundRefusesRedirects` | `internal/httpapi/oidclogin_test.go:607:12: undefined: errOIDCProviderRefused` |
 
 ## Iterations
 
@@ -193,3 +194,15 @@ Not tested: whether another unit-file test objects to those lines.
   there yet.
 - For T10: with password and OIDC both set, `verifiedLayer1` currently builds the password door alone.
 - A `$VAR` in a Bash command is refused by the harness. Write paths out.
+
+### T7b (12/5/26): done
+
+- `oidclogin.go`: `oidcCallback(door)` and `admitOIDCCallback`, in the contract's order. `oidcdoor.go`: `subjects`,
+  `emails` and `allowlisted`. `server.go`: passes the door. Callback tests and a whole loopback provider (`oidcIDP`,
+  `mintIDToken`, `newSignInDaemon`, `begin`, `callback`) in `oidclogin_test.go`; `newOIDCDaemonOn(t, cfg)` added.
+- `go test ./internal/httpapi/` ok (also `-count=3`); `go test ./...` ok. Pre-commit: gofmt empty; build, vet,
+  vet -tags tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1);
+  no `go.sum`; only in-scope paths.
+- Choice: state is compared before it is consumed, so a mismatched callback leaves the attempt usable and its cookie
+  in place.
+- The heredoc refusal also covers `cat >>` of Go source.

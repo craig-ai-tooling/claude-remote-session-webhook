@@ -954,7 +954,7 @@ func newServer(
 	}
 	if hasOIDC {
 		s.handleLogin(patternOIDCStart, audit.ActionLoginOIDCStart, s.oidcStart(provider))
-		s.handleLogin(patternOIDCCallback, audit.ActionLoginOIDCCallback, s.oidcCallback())
+		s.handleLogin(patternOIDCCallback, audit.ActionLoginOIDCCallback, s.oidcCallback(provider))
 	}
 	s.handleUnrouted()
 	return s, nil

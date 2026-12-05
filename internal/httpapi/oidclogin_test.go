@@ -1,13 +1,25 @@
 package httpapi
 
 import (
+	"crypto"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nctiggy/claude-remote-session-webhook/internal/audit"
 	"github.com/nctiggy/claude-remote-session-webhook/internal/config"
@@ -55,6 +67,12 @@ func newOIDCDaemon(t *testing.T, issuer string) *oidcDaemon {
 
 	cfg := oidcDoorConfig()
 	cfg.OIDCIssuer = issuer
+	return newOIDCDaemonOn(t, cfg)
+}
+
+func newOIDCDaemonOn(t *testing.T, cfg *config.Config) *oidcDaemon {
+	t.Helper()
+
 	built, err := verifiedLayer1(cfg)
 	if err != nil {
 		t.Fatalf("verifiedLayer1(an OIDC Config) = _, %v; want the OIDC door", err)
@@ -309,5 +327,510 @@ func TestOIDCStartSendsPKCEStateNonce(t *testing.T) {
 		if last["action"] != string(audit.ActionLoginOIDCStart) || last["decision"] != string(audit.Allow) {
 			t.Errorf("record = %v %v; want an allowed %v", last["action"], last["decision"], audit.ActionLoginOIDCStart)
 		}
+	}
+}
+
+// The values a provider handles that must never come back out of the daemon.
+const (
+	testOIDCCode         = "the-authorization-code"
+	testOIDCAccessToken  = "the-access-token"
+	testOIDCClientSecret = "the-client-secret-of-at-least-32-characters"
+	testOIDCErrorText    = "provider-authored-error-text"
+)
+
+// testRSAKeys is the provider's key and one it never published.
+var testRSAKeys = sync.OnceValues(func() ([2]*rsa.PrivateKey, error) {
+	var keys [2]*rsa.PrivateKey
+	for i := range keys {
+		k, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			return keys, fmt.Errorf("generate a test key: %w", err)
+		}
+		keys[i] = k
+	}
+	return keys, nil
+})
+
+func jwsSegment(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// mintIDToken signs claims as the named algorithm would, including the two this
+// daemon must refuse.
+func mintIDToken(t *testing.T, key *rsa.PrivateKey, alg string, claims map[string]any) string {
+	t.Helper()
+
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal the claims: %v", err)
+	}
+	signed := jwsSegment([]byte(`{"alg":"`+alg+`","kid":"k1"}`)) + "." + jwsSegment(payload)
+	switch alg {
+	case "none":
+		return signed + "." + jwsSegment([]byte("unsigned"))
+	case "HS256":
+		mac := hmac.New(sha256.New, key.N.Bytes())
+		_, _ = mac.Write([]byte(signed))
+		return signed + "." + jwsSegment(mac.Sum(nil))
+	}
+	digest := sha256.Sum256([]byte(signed))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatalf("sign the token: %v", err)
+	}
+	return signed + "." + jwsSegment(sig)
+}
+
+// oidcIDP is a whole provider on loopback: metadata, keys and token endpoint.
+type oidcIDP struct {
+	*httptest.Server
+	key, otherKey *rsa.PrivateKey
+
+	// redirect names the one path answered with a redirect; followed counts the
+	// requests that went where it pointed.
+	redirect string
+	followed atomic.Int64
+
+	mu          sync.Mutex
+	idToken     string
+	tokenStatus int
+	verifier    string
+}
+
+func newOIDCIDP(t *testing.T, redirect string) *oidcIDP {
+	t.Helper()
+
+	keys, err := testRSAKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &oidcIDP{key: keys[0], otherKey: keys[1], redirect: redirect, tokenStatus: http.StatusOK}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var answer any
+		switch r.URL.Path {
+		case p.redirect:
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+			return
+		case "/.well-known/openid-configuration":
+			answer = map[string]string{
+				"issuer":                 p.URL,
+				"authorization_endpoint": p.URL + "/authorize",
+				"token_endpoint":         p.URL + "/token",
+				"jwks_uri":               p.URL + "/keys",
+			}
+		case "/keys":
+			answer = map[string]any{"keys": []map[string]string{{
+				"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256",
+				"n": jwsSegment(p.key.N.Bytes()),
+				"e": jwsSegment(big.NewInt(int64(p.key.E)).Bytes()),
+			}}}
+		case "/token":
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.verifier = r.PostFormValue("code_verifier")
+			if p.tokenStatus != http.StatusOK {
+				w.WriteHeader(p.tokenStatus)
+				answer = map[string]string{"error": testOIDCErrorText}
+				break
+			}
+			body := map[string]string{"access_token": testOIDCAccessToken}
+			if p.idToken != "" {
+				body["id_token"] = p.idToken
+			}
+			answer = body
+		default:
+			p.followed.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(answer); err != nil {
+			t.Errorf("answer as the provider: %v", err)
+		}
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *oidcIDP) answer(status int, idToken string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tokenStatus, p.idToken = status, idToken
+}
+
+func (p *oidcIDP) sentVerifier() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.verifier
+}
+
+// claims is a good token's payload with edits applied; nil removes a member.
+// The times are the host's, which is the clock the verifier reads.
+func (p *oidcIDP) claims(nonce string, edits map[string]any) map[string]any {
+	now := time.Now().Unix()
+	set := map[string]any{
+		"iss":            p.URL,
+		"aud":            "crswd-test",
+		"exp":            now + 300,
+		"iat":            now,
+		"nonce":          nonce,
+		"sub":            testOIDCSubject,
+		"email":          "Operator@Example.com",
+		"email_verified": true,
+		"amr":            []string{"passkey"},
+	}
+	maps.Copy(set, edits)
+	maps.DeleteFunc(set, func(_ string, v any) bool { return v == nil })
+	return set
+}
+
+// signInAttempt is what the browser and the provider hold after a start.
+type signInAttempt struct {
+	cookie       *http.Cookie
+	state, nonce string
+	challenge    string
+}
+
+func newSignInDaemon(t *testing.T, p *oidcIDP) *oidcDaemon {
+	t.Helper()
+
+	cfg := oidcDoorConfig()
+	cfg.OIDCIssuer = p.URL
+	cfg.OIDCClientSecret = []byte(testOIDCClientSecret)
+	return newOIDCDaemonOn(t, cfg)
+}
+
+func (d *oidcDaemon) begin(t *testing.T) signInAttempt {
+	t.Helper()
+
+	w := d.start(t, secFetchSiteSameOrigin)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("POST %s = %d; want %d", pathOIDCStart, w.Code, http.StatusSeeOther)
+	}
+	to, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatal("the Location is not a URL")
+	}
+	q := to.Query()
+	return signInAttempt{
+		cookie:    onlyCookie(t, w),
+		state:     q.Get("state"),
+		nonce:     q.Get("nonce"),
+		challenge: q.Get("code_challenge"),
+	}
+}
+
+// callback is the provider's redirect arriving, a cross-site navigation.
+func (d *oidcDaemon) callback(query url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, config.OIDCCallbackPath+"?"+query.Encode(), nil)
+	r.Header.Set(headerSecFetchSite, "cross-site")
+	for _, c := range cookies {
+		r.AddCookie(requestCookie(c.Name, c.Value))
+	}
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, r)
+	return w
+}
+
+func callbackQuery(state string) url.Values {
+	return url.Values{"code": {testOIDCCode}, "state": {state}}
+}
+
+func cookieNamed(w *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, c := range w.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func (d *oidcDaemon) lastRecord(t *testing.T) map[string]any {
+	t.Helper()
+
+	records := d.records(t)
+	if len(records) == 0 {
+		t.Fatal("no audit record")
+	}
+	return records[len(records)-1]
+}
+
+// callbackRefused asserts the uniform refusal, no sign-in, and the reason.
+func (d *oidcDaemon) callbackRefused(t *testing.T, w *httptest.ResponseRecorder, want error) {
+	t.Helper()
+
+	if w.Code != http.StatusUnauthorized || w.Body.String() != string(bodyBrowserRefused) {
+		t.Fatalf("the callback was answered %d; want the uniform refusal", w.Code)
+	}
+	if cookieNamed(w, cookieOIDCSignIn) != nil {
+		t.Error("a refused callback set a sign-in cookie")
+	}
+	if w.Header().Get("Location") != "" {
+		t.Error("a refused callback named somewhere to go")
+	}
+	last := d.lastRecord(t)
+	if last["action"] != string(audit.ActionLoginOIDCCallback) ||
+		last["decision"] != string(audit.Deny) || last["reason"] != want.Error() {
+		t.Errorf("record = %v %v %v; want a denied %v: %v",
+			last["action"], last["decision"], last["reason"], audit.ActionLoginOIDCCallback, want)
+	}
+}
+
+func TestOIDCCallbackRefuses(t *testing.T) {
+	t.Parallel()
+
+	// token answers the exchange with a good token edited one way.
+	token := func(alg string, edits map[string]any) func(*testing.T, *oidcIDP, string) {
+		return func(t *testing.T, p *oidcIDP, nonce string) {
+			t.Helper()
+			p.answer(http.StatusOK, mintIDToken(t, p.key, alg, p.claims(nonce, edits)))
+		}
+	}
+	signed := func(edits map[string]any) func(*testing.T, *oidcIDP, string) { return token("RS256", edits) }
+	good := signed(nil)
+
+	// before changes the browser's side; spent says the refusal came after the
+	// attempt was used, so its cookie must be cleared.
+	tests := []struct {
+		name     string
+		provider func(*testing.T, *oidcIDP, string)
+		before   func(*testing.T, *oidcDaemon, *signInAttempt, url.Values)
+		want     error
+		spent    bool
+	}{
+		{name: "a spent budget", before: func(t *testing.T, d *oidcDaemon, _ *signInAttempt, _ url.Values) {
+			t.Helper()
+			d.logins = testLoginLimiter(t, newTestClock(testTime))
+			for range burstFor(loginRatePerMin) {
+				d.callback(url.Values{})
+			}
+		}, want: errLoginRateExceeded},
+		{name: "the provider's error", before: func(_ *testing.T, _ *oidcDaemon, _ *signInAttempt, q url.Values) {
+			q.Set("error", testOIDCErrorText)
+		}, want: errOIDCProviderRefused},
+		{name: "no attempt cookie", before: func(_ *testing.T, _ *oidcDaemon, a *signInAttempt, _ url.Values) {
+			a.cookie = nil
+		}, want: errOIDCAttemptMissing},
+		{name: "a forged attempt cookie", before: func(_ *testing.T, _ *oidcDaemon, a *signInAttempt, _ url.Values) {
+			a.cookie = requestCookie(cookieOIDCAttempt, flipLast(a.cookie.Value))
+		}, want: errOIDCAttemptMismatch},
+		{name: "an expired attempt", before: func(_ *testing.T, d *oidcDaemon, _ *signInAttempt, _ url.Values) {
+			d.door.clock = fixedClock{at: testTime.Add(oidcAttemptLifetime)}
+		}, want: errOIDCAttemptExpired},
+		{name: "another state", before: func(_ *testing.T, _ *oidcDaemon, _ *signInAttempt, q url.Values) {
+			q.Set("state", "another-state")
+		}, want: errOIDCStateMismatch},
+		{name: "no state", before: func(_ *testing.T, _ *oidcDaemon, _ *signInAttempt, q url.Values) {
+			q.Del("state")
+		}, want: errOIDCStateMismatch},
+		{name: "a replayed callback", before: func(_ *testing.T, d *oidcDaemon, a *signInAttempt, q url.Values) {
+			d.callback(q, a.cookie)
+		}, want: errOIDCStateReplayed},
+		{name: "no room to remember the attempt", before: func(t *testing.T, d *oidcDaemon, _ *signInAttempt, _ url.Values) {
+			t.Helper()
+			for i := range maxConsumedStates {
+				if err := d.door.consume(strconv.Itoa(i), testTime.Add(oidcAttemptLifetime)); err != nil {
+					t.Fatalf("consume = %v", err)
+				}
+			}
+		}, want: errOIDCStatesFull},
+		{name: "the exchange refused", provider: func(_ *testing.T, p *oidcIDP, _ string) {
+			p.answer(http.StatusBadRequest, "")
+		}, want: errOIDCExchangeFailed, spent: true},
+		{name: "no ID token", provider: func(_ *testing.T, p *oidcIDP, _ string) {
+			p.answer(http.StatusOK, "")
+		}, want: errOIDCExchangeFailed, spent: true},
+		{name: "a bad signature", provider: func(t *testing.T, p *oidcIDP, nonce string) {
+			t.Helper()
+			p.answer(http.StatusOK, mintIDToken(t, p.otherKey, "RS256", p.claims(nonce, nil)))
+		}, want: errOIDCTokenRefused, spent: true},
+		{name: "alg none", provider: token("none", nil), want: errOIDCTokenRefused, spent: true},
+		{name: "alg HS256", provider: token("HS256", nil), want: errOIDCTokenRefused, spent: true},
+		{name: "wrong iss", provider: signed(map[string]any{"iss": "https://other.example"}), want: errOIDCTokenRefused, spent: true},
+		{name: "wrong aud", provider: signed(map[string]any{"aud": "someone-else"}), want: errOIDCTokenRefused, spent: true},
+		{name: "several audiences without azp", provider: signed(map[string]any{"aud": []string{"x", "crswd-test"}}), want: errOIDCTokenRefused, spent: true},
+		{name: "an expired token", provider: signed(map[string]any{"exp": 1}), want: errOIDCTokenRefused, spent: true},
+		{name: "wrong nonce", provider: signed(map[string]any{"nonce": "another"}), want: errOIDCTokenRefused, spent: true},
+		{name: "a missing amr", provider: signed(map[string]any{"amr": []string{"pwd"}}), want: errOIDCMethodMissing, spent: true},
+		{name: "an unverified email and an unlisted subject", provider: signed(map[string]any{"sub": "stranger", "email_verified": false}), want: errOIDCNotAllowlisted, spent: true},
+		{name: "nobody on either list", provider: signed(map[string]any{"sub": "stranger", "email": "stranger@example.com"}), want: errOIDCNotAllowlisted, spent: true},
+		{name: "a provider session already over", provider: signed(map[string]any{"session_expiry": testTime.Unix()}), want: errOIDCSignInExpired, spent: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newOIDCIDP(t, "")
+			d := newSignInDaemon(t, p)
+			a := d.begin(t)
+			provider := tt.provider
+			if provider == nil {
+				provider = good
+			}
+			provider(t, p, a.nonce)
+			q := callbackQuery(a.state)
+			if tt.before != nil {
+				tt.before(t, d, &a, q)
+			}
+
+			var cookies []*http.Cookie
+			if a.cookie != nil {
+				cookies = append(cookies, a.cookie)
+			}
+			w := d.callback(q, cookies...)
+			d.callbackRefused(t, w, tt.want)
+
+			cleared := cookieNamed(w, cookieOIDCAttempt)
+			if got := cleared != nil && cleared.MaxAge < 0; got != tt.spent {
+				t.Errorf("attempt cookie cleared = %t; want %t", got, tt.spent)
+			}
+		})
+	}
+}
+
+func TestOIDCCallbackAdmitsBySubjectAndByEmail(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		edits  map[string]any
+		reason string
+		maxAge int
+	}{
+		{name: "by subject", edits: map[string]any{"email": nil}, reason: "admitted by subject", maxAge: 3600},
+		{name: "by verified email", edits: map[string]any{"sub": "unlisted"}, reason: "admitted by email", maxAge: 3600},
+		{
+			name:   "until the provider's session ends",
+			edits:  map[string]any{"session_expiry": testTime.Add(30 * time.Minute).Unix()},
+			reason: "admitted by subject",
+			maxAge: 1800,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newOIDCIDP(t, "")
+			d := newSignInDaemon(t, p)
+			a := d.begin(t)
+			p.answer(http.StatusOK, mintIDToken(t, p.key, "RS256", p.claims(a.nonce, tt.edits)))
+
+			w := d.callback(callbackQuery(a.state), a.cookie)
+			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != pathFleet {
+				t.Fatalf("callback = %d to %q; want %d to the fleet (record %v)",
+					w.Code, w.Header().Get("Location"), http.StatusSeeOther, d.lastRecord(t)["reason"])
+			}
+			signIn := cookieNamed(w, cookieOIDCSignIn)
+			if signIn == nil || signIn.MaxAge != tt.maxAge {
+				t.Fatalf("no sign-in cookie lasting %d seconds", tt.maxAge)
+			}
+			if gone := cookieNamed(w, cookieOIDCAttempt); gone == nil || gone.MaxAge >= 0 {
+				t.Error("the attempt cookie was not cleared")
+			}
+			if _, err := d.door.Verify(returning(signIn)); err != nil {
+				t.Errorf("the door refuses the cookie it issued: %v", err)
+			}
+			sum := sha256.Sum256([]byte(p.sentVerifier()))
+			if jwsSegment(sum[:]) != a.challenge {
+				t.Error("the exchange did not send the verifier behind the challenge")
+			}
+			last := d.lastRecord(t)
+			if last["action"] != string(audit.ActionLoginOIDCCallback) ||
+				last["decision"] != string(audit.Allow) || last["reason"] != tt.reason {
+				t.Errorf("record = %v %v %v; want an allow: %s", last["action"], last["decision"], last["reason"], tt.reason)
+			}
+		})
+	}
+}
+
+func TestOIDCLeaksNothing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status int
+		edits  map[string]any
+		query  url.Values
+		code   int
+	}{
+		{name: "admitted", status: http.StatusOK, code: http.StatusSeeOther},
+		{name: "the provider's error", status: http.StatusOK, query: url.Values{"error": {testOIDCErrorText}, "error_description": {testOIDCErrorText}}, code: http.StatusUnauthorized},
+		{name: "the exchange refused", status: http.StatusBadRequest, code: http.StatusUnauthorized},
+		{name: "the token refused", status: http.StatusOK, edits: map[string]any{"iss": testOIDCErrorText}, code: http.StatusUnauthorized},
+		{name: "not allowlisted", status: http.StatusOK, edits: map[string]any{"sub": "stranger", "email": "stranger@example.com"}, code: http.StatusUnauthorized},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newOIDCIDP(t, "")
+			d := newSignInDaemon(t, p)
+			a := d.begin(t)
+			attempt, err := d.door.readAttempt(returning(a.cookie))
+			if err != nil {
+				t.Fatalf("readAttempt = %v", err)
+			}
+			token := mintIDToken(t, p.key, "RS256", p.claims(a.nonce, tt.edits))
+			p.answer(tt.status, token)
+			q := callbackQuery(a.state)
+			maps.Copy(q, tt.query)
+
+			w := d.callback(q, a.cookie)
+			if w.Code != tt.code {
+				t.Fatalf("callback = %d; want %d", w.Code, tt.code)
+			}
+
+			// The trail, the failures reported to the operator and everything
+			// sent back to the browser.
+			seen := fmt.Sprintf("%s\n%v\n%v\n%s", d.sink.String(), d.failed, w.Header(), w.Body.String())
+			for what, secret := range map[string]string{
+				"code":             testOIDCCode,
+				"state":            attempt.state,
+				"nonce":            attempt.nonce,
+				"verifier":         attempt.verifier,
+				"ID token":         token,
+				"token signature":  token[strings.LastIndex(token, ".")+1:],
+				"access token":     testOIDCAccessToken,
+				"client secret":    testOIDCClientSecret,
+				"provider's words": testOIDCErrorText,
+				"subject":          testOIDCSubject,
+				"unlisted subject": "stranger",
+				"email address":    "perator@",
+			} {
+				if strings.Contains(seen, secret) {
+					t.Errorf("the %s reached the record, a header or the page", what)
+				}
+			}
+		})
+	}
+}
+
+func TestOIDCOutboundRefusesRedirects(t *testing.T) {
+	t.Parallel()
+
+	t.Run("discovery", func(t *testing.T) {
+		t.Parallel()
+
+		p := newOIDCIDP(t, "/.well-known/openid-configuration")
+		d := newSignInDaemon(t, p)
+		d.startRefused(t, d.start(t, secFetchSiteSameOrigin), errOIDCProviderUnavailable)
+		if n := p.followed.Load(); n != 0 {
+			t.Errorf("the redirect was followed %d time(s)", n)
+		}
+	})
+
+	for path, want := range map[string]error{"/token": errOIDCExchangeFailed, "/keys": errOIDCTokenRefused} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+
+			p := newOIDCIDP(t, path)
+			d := newSignInDaemon(t, p)
+			a := d.begin(t)
+			p.answer(http.StatusOK, mintIDToken(t, p.key, "RS256", p.claims(a.nonce, nil)))
+			d.callbackRefused(t, d.callback(callbackQuery(a.state), a.cookie), want)
+			if n := p.followed.Load(); n != 0 {
+				t.Errorf("the redirect was followed %d time(s)", n)
+			}
+		})
 	}
 }

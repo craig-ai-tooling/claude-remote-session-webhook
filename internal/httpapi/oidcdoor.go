@@ -98,6 +98,10 @@ type oidcDoor struct {
 	// provider is the one client of the configured issuer.
 	provider *access.OIDCVerifier
 
+	// subjects and emails are who may sign in. The emails arrive lower-cased
+	// from config, as OIDCIdentity.Email does from access.
+	subjects, emails []string
+
 	clock clock
 
 	// mu guards consumed: each spent state, kept until its attempt would have
@@ -132,6 +136,8 @@ func newOIDCDoor(secret []byte, cfg *config.Config) (*oidcDoor, error) {
 	}
 	return &oidcDoor{
 		provider:     provider,
+		subjects:     slices.Clone(cfg.OIDCAllowedSubjects),
+		emails:       slices.Clone(cfg.OIDCAllowedEmails),
 		key:          append([]byte(nil), secret...),
 		issuer:       cfg.OIDCIssuer,
 		sessionMax:   cfg.OIDCSessionMax,
@@ -139,6 +145,18 @@ func newOIDCDoor(secret []byte, cfg *config.Config) (*oidcDoor, error) {
 		clock:        systemClock{},
 		consumed:     make(map[string]time.Time),
 	}, nil
+}
+
+// allowlisted says which list admits a verified identity: the subject first,
+// then the verified email (empty when the provider did not verify one).
+func (d *oidcDoor) allowlisted(identity access.OIDCIdentity) (string, bool) {
+	switch {
+	case slices.Contains(d.subjects, identity.Subject):
+		return reasonOIDCBySubject, true
+	case identity.Email != "" && slices.Contains(d.emails, identity.Email):
+		return reasonOIDCByEmail, true
+	}
+	return "", false
 }
 
 // oidcConfigDigest is JSON over a struct rather than joined strings, so that no
