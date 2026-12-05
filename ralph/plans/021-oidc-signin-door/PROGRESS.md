@@ -296,3 +296,13 @@ Either way, try the button in a real Chromium browser against the provider befor
   needs a spec decision; no code was changed.
 - The client secret and `OIDCName` are not in the sign-in cookie's config digest (data-model.md), so changing either
   ends no sign-in. security.md says so.
+
+### T12 (12/5/26): done
+
+- `README.md`: new section "Sign in through an OpenID Connect provider", before "Verifying the exposure model". Docs
+  only, so no new test. Committed as d514cbc, ahead of this notebook update: the harness rejected the command that
+  wrote the notebook.
+- `grep -n 'login/oidc/callback' README.md` prints lines; `go test ./internal/config/` ok. Pre-commit: gofmt empty;
+  build, vet, vet -tags tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in
+  T1); no `go.sum`; only in-scope paths.
+- Not changed: the "The two doors" heading and table still describe only the Access and password deployments.
