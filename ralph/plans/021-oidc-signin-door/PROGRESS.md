@@ -31,6 +31,7 @@ finished work.
 | T2 | `TestEmitAcceptsEveryDocumentedAction` (new rows) | `internal/audit/audit_test.go:361:9: undefined: audit.ActionLoginOIDCStart` |
 | T3 | `TestOIDCStartupRefusals`, `TestOIDCConfigFields`, `TestAccessAndOIDCRefuse`, `TestPasswordAndOIDCStart` | `internal/config/door_test.go:471:51: undefined: config.EnvOIDCIssuer` |
 | T4 | `TestOIDCDiscovery`, `TestOIDCAuthorizeURL`, `TestNewOIDCRefusesAnUnusableConfiguration` | `internal/access/oidc_test.go:31:48: undefined: OIDCVerifier` |
+| T5 | `TestOIDCExchange`, `TestOIDCVerifyIDToken` | `internal/access/oidc_test.go:336:18: v.Exchange undefined (type *OIDCVerifier has no field or method Exchange)` |
 
 ## Iterations
 
@@ -146,3 +147,16 @@ Not tested: whether another unit-file test objects to those lines.
   https-or-loopback check. Test helpers: `newTestOIDC`, `newDiscoveryServer`, `discoveryDoc`, `serveDoc`.
   `discover` holds `v.mu` across its fetch, so do not call it with that lock held.
 
+
+### T5 (12/5/26): done
+
+- `internal/access/oidc.go`: `Exchange`, `VerifyIDToken`, `OIDCIdentity`, one cached `keySet` per verifier;
+  `OIDCConfig` gained `ClientSecret` and `RequiredAMR`. Sentinels `ErrOIDCExchange`, `ErrOIDCToken`, `ErrOIDCMethod`
+  (and `ErrOIDCDiscovery`, which an `Exchange` or `VerifyIDToken` error may also wrap). Tests in `oidc_test.go`.
+- `go test ./internal/access/` ok; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags tmux ok;
+  quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`.
+- For T7/T7b: pass `cfg.OIDCRequiredAMR` into `OIDCConfig`, so a missing method arrives as `ErrOIDCMethod` (contract
+  step 8). The subject and email allowlists are NOT checked in `access`: that is step 9, in httpapi.
+  `OIDCIdentity.Email` is already lower-cased and is empty unless `email_verified` is JSON `true`.
+- Choices: `client_secret_basic` form-encodes ID and secret first (RFC 6749 2.3.1). Time claims go through the
+  existing `Validator.valid`, so `exp` is required, and `iat` and `nbf` are checked when present.

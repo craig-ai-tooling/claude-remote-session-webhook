@@ -4,6 +4,7 @@ package access
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +27,17 @@ const discoveryPath = "/.well-known/openid-configuration"
 // provider's own text never reaches an error.
 var ErrOIDCDiscovery = errors.New("the identity provider's metadata could not be obtained")
 
+// The other reasons a sign-in through the provider is refused, exported so the
+// route can pick its audit reason. Like ErrOIDCDiscovery, nothing wrapped around
+// them carries the code, the token, a claim or the provider's own words.
+var (
+	ErrOIDCExchange = errors.New("the authorization code could not be exchanged")
+	ErrOIDCToken    = errors.New("the ID token was refused")
+	// ErrOIDCMethod is apart from ErrOIDCToken because it is answered last: the
+	// token is good, and the way the person signed in is not enough.
+	ErrOIDCMethod = errors.New("the sign-in did not use a required authentication method")
+)
+
 // errRedirectRefused keeps every outbound fetch on the address that was
 // checked. A followed redirect would carry the request, and at the token
 // endpoint the client secret, somewhere nothing validated.
@@ -37,6 +50,10 @@ type OIDCConfig struct {
 	Issuer      string
 	ClientID    string
 	RedirectURL string
+	// ClientSecret is empty for a public client.
+	ClientSecret []byte
+	// RequiredAMR lists methods an ID token's `amr` must all name.
+	RequiredAMR []string
 }
 
 // OIDCVerifier is the daemon's side of one provider. One per process: it holds
@@ -51,6 +68,11 @@ type OIDCVerifier struct {
 	mu       sync.Mutex
 	metadata *providerMetadata
 	failedAt time.Time
+
+	// keysMu guards the one key set, built from the discovered jwks_uri. It must
+	// outlive a request, or its cache and refetch floor would bound nothing.
+	keysMu sync.Mutex
+	keys   *keySet
 }
 
 // providerMetadata is the part of the discovery document this daemon uses.
@@ -74,6 +96,9 @@ func NewOIDC(cfg OIDCConfig) (*OIDCVerifier, error) {
 	if cfg.RedirectURL == "" {
 		return nil, errors.New("access: no OIDC redirect URL configured; refusing to start")
 	}
+
+	cfg.ClientSecret = slices.Clone(cfg.ClientSecret)
+	cfg.RequiredAMR = slices.Clone(cfg.RequiredAMR)
 
 	return &OIDCVerifier{
 		cfg: cfg,
@@ -181,6 +206,152 @@ func (v *OIDCVerifier) fetchMetadata(ctx context.Context) (*providerMetadata, er
 		}
 	}
 	return &md, nil
+}
+
+// Exchange trades an authorization code for the ID token. The access token
+// beside it is never decoded: the daemon needs the identity and nothing else.
+func (v *OIDCVerifier) Exchange(ctx context.Context, code, verifier string) (string, error) {
+	md, err := v.discover(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrOIDCExchange, err)
+	}
+
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {v.cfg.RedirectURL},
+		"code_verifier": {verifier},
+		"client_id":     {v.cfg.ClientID},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, md.TokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", fmt.Errorf("%w: the token endpoint is not usable", ErrOIDCExchange)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	if len(v.cfg.ClientSecret) > 0 {
+		// client_secret_basic form-encodes both halves first (RFC 6749 §2.3.1).
+		req.SetBasicAuth(url.QueryEscape(v.cfg.ClientID), url.QueryEscape(string(v.cfg.ClientSecret)))
+	}
+
+	status, body, err := v.do(req)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrOIDCExchange, err)
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("%w: the provider answered %d", ErrOIDCExchange, status)
+	}
+	var answer struct {
+		IDToken string `json:"id_token"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return "", fmt.Errorf("%w: the answer is not the documented JSON", ErrOIDCExchange)
+	}
+	if answer.IDToken == "" {
+		return "", fmt.Errorf("%w: the answer carries no ID token", ErrOIDCExchange)
+	}
+	return answer.IDToken, nil
+}
+
+// OIDCIdentity is what a verified ID token says about the person signing in.
+// Whether that person is allowed in is the caller's question.
+type OIDCIdentity struct {
+	Subject string
+	// Email is lower-cased, and empty unless the provider marked it verified.
+	Email string
+	AMR   []string
+	// SessionExpiry is zero when the token names none.
+	SessionExpiry time.Time
+}
+
+// idClaims is the members of an ID token this daemon reads.
+type idClaims struct {
+	claimSet
+	Azp   string `json:"azp"`
+	Nonce string `json:"nonce"`
+	Sub   string `json:"sub"`
+	// Raw, so that only the JSON literal true verifies an address.
+	EmailVerified json.RawMessage `json:"email_verified"`
+	AMR           []string        `json:"amr"`
+	SessionExpiry *int64          `json:"session_expiry"`
+}
+
+// VerifyIDToken checks the signature first and reads the claims only after it
+// (research R9). nonce is the one this sign-in attempt sent.
+func (v *OIDCVerifier) VerifyIDToken(raw, nonce string) (OIDCIdentity, error) {
+	ctx := context.Background()
+	refuse := func(reason error) (OIDCIdentity, error) {
+		return OIDCIdentity{}, fmt.Errorf("%w: %w", ErrOIDCToken, reason)
+	}
+
+	keys, err := v.keySet(ctx)
+	if err != nil {
+		return refuse(err)
+	}
+	// The same steps 1 to 5 the Access assertion takes, over the provider's keys.
+	payload, err := (&Validator{keys: keys}).signedClaims(ctx, raw)
+	if err != nil {
+		return refuse(err)
+	}
+
+	var claims idClaims
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return refuse(errClaimsMalformed)
+	}
+	if claims.Iss != v.cfg.Issuer {
+		return refuse(errors.New("it names another issuer"))
+	}
+	if !slices.Contains(claims.Aud, v.cfg.ClientID) {
+		return refuse(errors.New("it was minted for another client"))
+	}
+	if len(claims.Aud) > 1 && claims.Azp != v.cfg.ClientID {
+		return refuse(errors.New("it has several audiences and does not name this client as its authorized party"))
+	}
+	if err := (&Validator{clock: v.clock}).valid(&claims.claimSet); err != nil {
+		return refuse(err)
+	}
+	// An empty expected nonce would match a token that carries none.
+	if nonce == "" || subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1 {
+		return refuse(errors.New("its nonce is not this attempt's"))
+	}
+	if claims.Sub == "" {
+		return refuse(errors.New("it names no subject"))
+	}
+	for _, method := range v.cfg.RequiredAMR {
+		if !slices.Contains(claims.AMR, method) {
+			return OIDCIdentity{}, ErrOIDCMethod
+		}
+	}
+
+	identity := OIDCIdentity{Subject: claims.Sub, AMR: claims.AMR}
+	if string(claims.EmailVerified) == "true" {
+		identity.Email = strings.ToLower(claims.Email)
+	}
+	if claims.SessionExpiry != nil {
+		identity.SessionExpiry = time.Unix(*claims.SessionExpiry, 0)
+	}
+	return identity, nil
+}
+
+// keySet answers the cache over the provider's published keys, on the outbound
+// client so its fetches carry the same bounds.
+func (v *OIDCVerifier) keySet(ctx context.Context) (*keySet, error) {
+	md, err := v.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	v.keysMu.Lock()
+	defer v.keysMu.Unlock()
+
+	if v.keys == nil {
+		keys, err := newKeySetAt(md.JWKSURI, v.client, v.clock)
+		if err != nil {
+			return nil, err
+		}
+		v.keys = keys
+	}
+	return v.keys, nil
 }
 
 // do sends one request on the bounded client and reads at most maxKeySetBytes of
