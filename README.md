@@ -749,6 +749,59 @@ action gate on anything that changes the host. What bounds a guess is a sixteen
 character minimum, a budget of six attempts a minute per source address, and a
 refusal that says nothing about which of the two sides was wrong.
 
+### Sign in through an OpenID Connect provider
+
+A third, optional browser door: sign-in through an OpenID Connect provider you name.
+It is off unless `oidc_issuer` is set, and any conforming provider that signs ID
+tokens with RS256 will do. It may stand alone or beside `dashboard_password`, in which
+case the login page offers both. It never sits beside Access: that refuses at startup.
+
+**For a LAN or your own proxy only**, never a public hostname with no edge in front.
+**A public install keeps Cloudflare Access and adds the provider as an Access login
+method** in Cloudflare Zero Trust. crswd needs no change for that.
+
+**1 · Register crswd at the provider.** The redirect URL is
+`https://<your-host>/login/oidc/callback`, exactly as the config states it. Register a
+confidential client if the provider offers one. Leave the secret out for a public one.
+
+**2 · Add the settings.** Home Login at `home.craigcloud.io` as the worked example,
+behind a TLS proxy with the daemon on loopback:
+
+```
+oidc_issuer = https://home.craigcloud.io
+oidc_client_id = crswd-lan
+oidc_client_secret = <from your secret store>
+oidc_redirect_url = https://<your-host>/login/oidc/callback
+oidc_name = Home
+oidc_allowed_emails = you@example.com
+oidc_required_amr = passkey
+oidc_session_max = 1h
+```
+
+| Key | What it is |
+|---|---|
+| `oidc_issuer`, `oidc_client_id`, `oidc_redirect_url` | Required together |
+| `oidc_client_secret` | For a confidential client. At least 32 characters |
+| `oidc_allowed_subjects`, `oidc_allowed_emails` | Who is admitted. At least one list is required. An email counts only when the provider says it is verified |
+| `oidc_name` | The name on the sign-in button. Defaults to the issuer's host |
+| `oidc_required_amr` | Authentication methods every sign-in must carry |
+| `oidc_session_max` | How long a sign-in lasts: `5m` to `24h`, default `12h` |
+
+Each key is also a `CRSW_OIDC_*` variable, listed under [Configuration](#configuration).
+The file must be mode `0600`.
+
+**3 · Check, restart, browse to `/login`.**
+
+```bash
+crswd config check
+systemctl --user restart crswd
+```
+
+**Signing out and revocation.** Sign out under Settings ends this browser's cookie, not
+the provider's session. Disabling a person at the provider does not end a sign-in they
+already hold here. It lasts until the cookie expires, so keep `oidc_session_max` short.
+The rest of the rules are in [`docs/security.md`](docs/security.md).
+
 ### Verifying the exposure model
 
 **Behind the tunnel** — the daemon must be reachable no other way:
