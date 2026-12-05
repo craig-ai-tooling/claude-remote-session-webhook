@@ -9,9 +9,9 @@ There are two callers and two front doors: the API client signs each request, an
 person is admitted by whichever layer 1 this daemon was configured with. Behind
 Cloudflare that is Access, which the operator signs in to at the edge, before the daemon
 is reachable at all. On an internal network with no Cloudflare in front of it, it is the
-dashboard password and a login form this daemon serves itself (M12) — see
-[`docs/security.md`](./security.md) for the three implementations and the one place they
-are chosen between.
+dashboard password (M12), an OpenID Connect provider (the OIDC door, spec 021), or both,
+from a login page this daemon serves itself. See
+[`docs/security.md`](./security.md) for the doors and the one place they are chosen between.
 
 **The daemon still stores no browser session** — no server-side record, nothing to
 fixate, renew, or invalidate. It re-derives who is looking on **every** request and
@@ -28,7 +28,7 @@ compromise — see `docs/security.md` for why.
 
 | Layer | Enforced by | Stops |
 |---|---|---|
-| 1. Network | Cloudflare Tunnel + Access at the edge, **and the daemon validating the assertion the edge forwards** — or, on a daemon with no edge in front of it, the dashboard password's signed cookie | Anyone the edge did not admit reaching the daemon at all, and anything that reached it anyway claiming to be an identity the edge vouched for. Under the password door there is no edge, so the daemon's own check is the whole of it |
+| 1. Network | Cloudflare Tunnel + Access at the edge, **and the daemon validating the assertion the edge forwards** — or, on a daemon with no edge in front of it, the signed cookie of the password door or the OIDC door | Anyone the edge did not admit reaching the daemon at all, and anything that reached it anyway claiming to be an identity the edge vouched for. Under the password and OIDC doors there is no edge, so the daemon's own check is the whole of it |
 | 2. Request | HMAC-SHA256 signature + timestamp | A forged or replayed request from something that got past layer 1 |
 | 3. Session | Per-session bearer token | A valid caller driving a session that is not theirs |
 
@@ -66,6 +66,21 @@ enforce something that door does not use.
 **Both doors resolve to one owner** — the same `auth.CallerOperator` constant, by
 construction and never by configuration — so a session created through the API is a
 session the dashboard shows. The ownership comparison still runs on every request.
+
+## The browser's three doors
+
+| Door | Credential on each request | Obtained by | Ends |
+|---|---|---|---|
+| Access | `Cf-Access-Jwt-Assertion` | Signing in at the edge | With the assertion |
+| Password | `crsw_dashboard` cookie | `POST /login` | 12 hours |
+| OIDC | `crsw_dashboard_oidc` cookie | `POST /login/oidc`, then the provider's redirect to `GET /login/oidc/callback` | The earliest of `oidc_session_max`, `session_expiry` and 24 hours |
+
+Access stands alone. **Password and OIDC may be configured together:** the login page
+offers both, either cookie on its own is admitted, and `POST /logout` clears both. The
+password still works when the provider is down. Changing the password does not end
+provider sign-ins; rotating `shared_secret` ends both kinds. All three doors resolve to
+`auth.CallerOperator`. The OIDC door's rules are in
+[`docs/security.md`](./security.md), "The OIDC door".
 
 ## Layer 1 — the Access assertion
 
@@ -150,9 +165,9 @@ Non-negotiable:
   and fixation questions this design exists not to have.
 
 **Under the password door there is no edge and no assertion**, so the credential is the
-signed cookie and the way to get one is `GET /login` and `POST /login` — the only two
-routes this daemon registers ahead of layer 1, and only on a daemon whose door is the
-password. They are bounded in [`docs/security.md`](./security.md); the part that belongs
+signed cookie and the way to get one is `GET /login` and `POST /login`, registered ahead
+of layer 1 only on a daemon whose door includes the password. An OIDC door adds
+`POST /login/oidc` and `GET /login/oidc/callback` there and shares `GET /login`. They are bounded in [`docs/security.md`](./security.md); the part that belongs
 here is that they change nothing about the layering above. A cookie that verifies
 produces the same `VerifiedOperator` an assertion does, derived per request and stored
 nowhere, and every route behind the door asks exactly the questions it always asked.
@@ -625,6 +640,8 @@ what differs is the flow, and each difference is a rule.
 | Page token lifetime | 12 hours — long enough that a dashboard left open through a working day still acts, short enough to bound what one captured token is worth. Nothing else depends on the number: expiry fails visibly and a reload fixes it |
 | Page token key | The process's lifetime. Regenerated at every start, never persisted, so a restart invalidates every outstanding token |
 | Dashboard session cookie | 12 hours, on the password door only — the page token's number, chosen the same way. Carried *inside* the signed value and measured on the server's clock; the cookie's own `Max-Age` is a request to the browser, and a client that ignores it presents an expired value and is refused |
+| OIDC sign-in cookie | The earliest of `oidc_session_max` (5 minutes to 24 hours, default 12 hours), the ID token's `session_expiry`, and 24 hours. Not ended by revocation at the provider |
+| OIDC sign-in attempt | 10 minutes, usable once |
 | Sign-in attempts | 6 a minute per source address, burst 3, on the create route's own token bucket. A constant rather than a setting: it is an attacker's budget, not the operator's work. It is not what makes the password hard to guess — the sixteen-character minimum is — and it is spent before the two sides are compared, so a correct password does not buy its way past a spent budget |
 | Session bearer token TTL | 24 hours — deliberately equal to the absolute lifetime, and still equal to it on a session whose absolute deadline was removed, so that session's token does not expire either |
 | Session absolute lifetime | 24 hours, no renewal. A create may remove it altogether, but only on a daemon whose configured ceiling is itself unbounded (`CRSW_SESSION_LIFETIME_MAX=never`) — the one deadline that is never renewed is the operator's to remove and never a caller's alone. What a create chooses is written onto the tmux session and restored on adoption, so the choice survives a restart |

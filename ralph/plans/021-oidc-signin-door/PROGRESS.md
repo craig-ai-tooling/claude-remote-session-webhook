@@ -282,3 +282,17 @@ Either way, try the button in a real Chromium browser against the provider befor
   quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`; only in-scope paths.
 - Not done here: neither sign-in button was pressed in a real browser.
 - For T11: a refusal on the pair records the password cookie's reason, or the provider's when no password cookie came.
+
+### T11 (12/5/26): done
+
+- `docs/security.md`: "The OIDC door" section after the password door; door table, secret key list, bind rule, the
+  "only routes ahead of layer 1" sentence and the pre-merge checklist updated. `docs/auth-and-sessions.md`: three-door
+  table with the password and OIDC pair, layer-1 text, two lifetime rows. Docs only, so no new test.
+- `grep -c OIDC`: security.md 13 or more, auth-and-sessions.md 9. `go test ./...` ok. Pre-commit: gofmt empty; build,
+  vet, vet -tags tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache); no `go.sum`.
+- **For the human, found while writing the docs:** the callback spends the sign-in budget and admits cross-site, as
+  FR-018 and the contract require. So a hostile page can make the operator's browser exhaust the budget that
+  `POST /login` shares, delaying password sign-in too. It admits nobody. security.md states this limit. Changing it
+  needs a spec decision; no code was changed.
+- The client secret and `OIDCName` are not in the sign-in cookie's config digest (data-model.md), so changing either
+  ends no sign-in. security.md says so.
