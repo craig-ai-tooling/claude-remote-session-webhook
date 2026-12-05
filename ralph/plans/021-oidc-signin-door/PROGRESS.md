@@ -18,3 +18,35 @@ finished work.
 |---|---|---|
 
 ## Iterations
+
+### NEEDS CLARIFICATION: T1 (12/5/26)
+
+T1 cannot be done as written. No code was changed.
+
+T1 fixes the signature `newKeySet(keysURL string, client *http.Client, clk clock)` and expects only helper lines to
+change in `internal/access/*_test.go`. Two test functions call `newKeySet` directly, outside any helper:
+
+- `keys_test.go:614`, `TestNewKeySetRefusesAnUnusableConfiguration`: passes a team domain and expects a refusal. The
+  new signature stops this compiling. Adding the client argument is not enough: under a URL parameter, rows such as
+  "carries a path" are valid key-set URLs, so the team-domain checks have to live in another function that this test
+  calls instead.
+- `keys_test.go:628`, `TestNewKeySetRefusesANilClock`: needs the new client argument.
+
+Checked: `grep -n 'newKeySet(' internal/access/*.go`, both test bodies, research.md R1, and a grep of the spec
+directory for `newKeySet` and `helper`. None of the lines found says where the team-domain validation goes or allows
+these call lines to change. `mustKeySet` (`keys_test.go:175`), `TestKeySetURLIsDerivedFromTheTeamDomain` (through
+`mustKeySet`, reads `ks.url`) and `verify_test.go:80` (reads `keys.origin`) also depend on the team-domain form.
+
+Proposed answer, for a human to accept or change:
+
+1. Move the team-domain validation unchanged into `teamOrigin(teamDomain string) (string, error)` in `keys.go`.
+   `New` calls it, then `newKeySet(origin+certsPath, client, clk)`, and uses `origin` as the issuer.
+2. Add a test helper `teamKeySet(teamDomain, clk) (*keySet, error)` that does the same; `mustKeySet` uses it.
+3. Allow the call lines at `keys_test.go:614` and `:628` to call `teamKeySet`. Every assertion stays as it is.
+4. `verify_test.go:80` reads `keys.origin`: either keep the `origin` field and have the helper and `New` set it, or
+   change that helper line.
+
+safe-commit could not be run for this entry: the harness refused each call to it in this headless session ("Quoted
+text in this command can't be checked before it runs", then "This command requires approval" for an unquoted form).
+The commit uses the loop's fallback, `git add` by name and `git commit`. Its syntax and build checks did not run.
+Only the two notebook files are in it.
