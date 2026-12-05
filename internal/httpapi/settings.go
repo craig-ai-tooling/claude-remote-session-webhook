@@ -367,6 +367,8 @@ func doorSentence(door layer1) string {
 		return doorSentencePassword
 	case *oidcDoor:
 		return "This dashboard signs in through " + d.name + "."
+	case eitherDoor:
+		return "This dashboard signs in with a password or through " + d.oidc.name + "."
 	case closedDoor:
 		return doorSentenceClosed
 	case assertionDoor:

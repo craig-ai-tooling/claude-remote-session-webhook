@@ -416,8 +416,44 @@ func (d *oidcDoor) verifySignIn(value string) error {
 // oidcDoorOf is passwordDoorOf for this door, asking the built door and never
 // the Config for the same reason.
 func oidcDoorOf(door layer1) (*oidcDoor, bool) {
+	if both, ok := door.(eitherDoor); ok {
+		return both.oidc, true
+	}
 	d, ok := door.(*oidcDoor)
 	return d, ok
+}
+
+// eitherDoor is layer 1 when a password and a provider are both configured
+// (spec 021 US3), so the password stays a way in while the provider is down. It
+// is still one door to the middleware: each half reads its own cookie, and
+// nothing is checked here that the half does not check.
+type eitherDoor struct {
+	password *passwordDoor
+	oidc     *oidcDoor
+}
+
+// Verify admits what either half admits. Neither half calls the provider.
+func (d eitherDoor) Verify(r *http.Request) (*access.VerifiedOperator, error) {
+	operator, passwordRefusal := d.password.Verify(r)
+	if passwordRefusal == nil {
+		return operator, nil
+	}
+	operator, oidcRefusal := d.oidc.Verify(r)
+	if oidcRefusal == nil {
+		return operator, nil
+	}
+	// The trail gets the reason for the cookie the request did carry.
+	if errors.Is(passwordRefusal, errDashboardSessionMissing) {
+		return nil, oidcRefusal
+	}
+	return nil, passwordRefusal
+}
+
+// clear ends both sign-ins on this browser: it may hold either or both, and one
+// left behind is a Sign out that leaves the operator in.
+func (d eitherDoor) clear(w http.ResponseWriter, r *http.Request) {
+	d.password.clear(w, r)
+	d.oidc.clear(w, r)
 }
 
 // setOIDCCookie is the one place this door's cookie attributes are written, so an

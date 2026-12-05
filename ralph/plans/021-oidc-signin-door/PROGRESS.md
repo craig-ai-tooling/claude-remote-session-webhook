@@ -46,6 +46,7 @@ finished work.
 | T8 | `TestOIDCSignOutClearsTheProviderCookie` | `oidclogin_test.go:973: POST /logout = 404 to ""` |
 | T8 | `TestOIDCSettingsNamesTheDoorAndOffersSignOut` | `oidclogin_test.go:943: the section states "This dashboard signs in through Home Login." 0 times; want exactly once:` |
 | T9 | `TestNoOIDCSettingsNoOIDCRoutesNoFetch` (against a temporary mutation, see Iterations) | `oidclogin_test.go:1068: credential 0: GET /login/oidc/callback recorded action login.oidc.callback; want an unknown route's access.reject` |
+| T10 | `TestBothDoorsEachSignIn`, `TestBothDoorsLoginPageShowsBothForms` | `oidclogin_test.go:1166: verifiedLayer1(password and OIDC) built *httpapi.passwordDoor: password true, provider false; want both` |
 
 ## Iterations
 
@@ -269,3 +270,15 @@ Either way, try the button in a real Chromium browser against the provider befor
   `password_test.go` and `logout_test.go` is 0; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags
   tmux ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`;
   only in-scope paths.
+
+### T10 (12/5/26): done
+
+- `oidcdoor.go`: `eitherDoor` (`Verify` tries password then provider; `clear` ends both); `oidcDoorOf` sees through it,
+  as does `passwordDoorOf` in `password.go`.
+- `server.go`: `verifiedLayer1` builds the pair; `POST /logout` is registered once, for whatever built door is a
+  `cookieDoor`. `settings.go`: the pair's door sentence.
+- Tests in `oidclogin_test.go`. The login page needed no change.
+- `go test ./internal/httpapi/` ok; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags tmux ok;
+  quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`; only in-scope paths.
+- Not done here: neither sign-in button was pressed in a real browser.
+- For T11: a refusal on the pair records the password cookie's reason, or the provider's when no password cookie came.

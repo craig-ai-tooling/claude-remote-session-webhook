@@ -459,10 +459,11 @@ func NewWith(cfg *config.Config, tmux tmuxctl.Controller, trail *audit.Logger) (
 }
 
 // verifiedLayer1 is the door's first layer as the shipping build builds it, and
-// **the one place a door is chosen**. It returns exactly one of three things: the
-// validator that verifies a Cloudflare Access assertion against the account's
-// published keys, the password door that verifies a cookie this daemon signed
-// (M12/T003), or the closed door that admits nobody.
+// **the one place a door is chosen**. It returns exactly one of: the validator
+// that verifies a Cloudflare Access assertion against the account's published
+// keys, the password door that verifies a cookie this daemon signed (M12/T003),
+// the provider door (spec 021), the pair of those two, or the closed door that
+// admits nobody.
 //
 // One place, because the alternative is a browser middleware that asks which
 // door it is holding — and closedDoor's own comment says what that costs. The
@@ -489,6 +490,17 @@ func verifiedLayer1(cfg *config.Config) (layer1, error) {
 			return nil, err
 		}
 		return assertionDoor{validator: v, door: doorSentenceAccess}, nil
+
+	case len(cfg.DashboardPassword) > 0 && cfg.OIDCIssuer != "":
+		password, err := newPasswordDoor(cfg.SharedSecret, cfg.DashboardPassword)
+		if err != nil {
+			return nil, err
+		}
+		provider, err := newOIDCDoor(cfg.SharedSecret, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return eitherDoor{password: password, oidc: provider}, nil
 
 	case len(cfg.DashboardPassword) > 0:
 		d, err := newPasswordDoor(cfg.SharedSecret, cfg.DashboardPassword)
@@ -948,12 +960,15 @@ func newServer(
 	if hasPassword || hasOIDC {
 		s.handleLogin(patternLoginPage, audit.ActionLoginView, s.loginPage)
 	}
+	// Once for the built door, never once per half of it: the pair clears both
+	// cookies itself, and a second registration of one pattern panics.
+	if out, ok := browser.(cookieDoor); ok {
+		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(out))
+	}
 	if hasPassword {
 		s.handleLogin(patternLoginSubmit, audit.ActionLoginSubmit, s.login(password))
-		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(password))
 	}
 	if hasOIDC {
-		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(provider))
 		s.handleLogin(patternOIDCStart, audit.ActionLoginOIDCStart, s.oidcStart(provider))
 		s.handleLogin(patternOIDCCallback, audit.ActionLoginOIDCCallback, s.oidcCallback(provider))
 	}

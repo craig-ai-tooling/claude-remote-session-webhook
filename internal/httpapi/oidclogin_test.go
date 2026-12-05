@@ -1077,3 +1077,104 @@ func TestNoOIDCSettingsNoOIDCRoutesNoFetch(t *testing.T) {
 		})
 	}
 }
+
+// newBothDoorsDaemon is a whole daemon configured with a password and a
+// provider, its door built by the real verifiedLayer1.
+func newBothDoorsDaemon(t *testing.T) (*loginDaemon, *oidcDaemon) {
+	t.Helper()
+
+	cfg := oidcDoorConfig()
+	cfg.OIDCName = testOIDCName
+	cfg.DashboardPassword = []byte(testDashboardPassword)
+	built, err := verifiedLayer1(cfg)
+	if err != nil {
+		t.Fatalf("verifiedLayer1(password and OIDC) = _, %v", err)
+	}
+	password, hasPassword := passwordDoorOf(built)
+	provider, hasOIDC := oidcDoorOf(built)
+	if !hasPassword || !hasOIDC {
+		t.Fatalf("verifiedLayer1(password and OIDC) built %s: password %t, provider %t; want both",
+			typeName(built), hasPassword, hasOIDC)
+	}
+	s := newAuditedServerOn(t, cfg, built)
+	password.clock = fixedClock{at: testTime}
+	provider.clock = fixedClock{at: testTime}
+	return &loginDaemon{testServer: s, door: password}, &oidcDaemon{testServer: s, door: provider}
+}
+
+func TestBothDoorsEachSignIn(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name   string
+		signIn func(*testing.T, *loginDaemon, *oidcDaemon) *http.Cookie
+	}{
+		{"by password", func(t *testing.T, p *loginDaemon, _ *oidcDaemon) *http.Cookie { return p.signIn(t) }},
+		{"through the provider", func(t *testing.T, _ *loginDaemon, o *oidcDaemon) *http.Cookie { return o.signedIn(t) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			password, provider := newBothDoorsDaemon(t)
+			cookie := c.signIn(t, password, provider)
+
+			// doorSection fails unless the cookie is admitted.
+			section := provider.doorSection(t, cookie)
+			assertNamesTheDoor(t, section, "This dashboard signs in with a password or through "+testOIDCName+".")
+			token := regexp.MustCompile(`name="` + fieldPageToken + `" value="([^"]+)"`).FindStringSubmatch(section)
+			if token == nil {
+				t.Fatal("the door section carries no page token to sign out with")
+			}
+
+			form := url.Values{fieldPageToken: {html.UnescapeString(token[1])}}
+			r := httptest.NewRequest(http.MethodPost, pathLogout, strings.NewReader(form.Encode()))
+			r.Header.Set(headerContentType, contentTypeForm)
+			r.Header.Set(headerSecFetchSite, secFetchSiteSameOrigin)
+			r.AddCookie(requestCookie(cookie.Name, cookie.Value))
+			w := httptest.NewRecorder()
+			provider.ServeHTTP(w, r)
+
+			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != pathLogin {
+				t.Fatalf("POST %s = %d to %q; want %d to %s",
+					pathLogout, w.Code, w.Header().Get("Location"), http.StatusSeeOther, pathLogin)
+			}
+			for _, name := range []string{cookieDashboardSession, cookieOIDCSignIn} {
+				cleared := cookieNamed(w, name)
+				if cleared == nil || cleared.Value != "" || cleared.MaxAge >= 0 || cleared.Path != "/" {
+					t.Errorf("sign-out left %s as %+v; want it deleted", name, cleared)
+				}
+			}
+		})
+	}
+
+	t.Run("by neither", func(t *testing.T) {
+		t.Parallel()
+
+		password, _ := newBothDoorsDaemon(t)
+		for _, name := range []string{"unrelated", cookieDashboardSession, cookieOIDCSignIn} {
+			w := password.openAs(t, pathFleet, requestCookie(name, "forged"))
+			if w.Code != http.StatusUnauthorized || w.Body.String() != string(bodyBrowserRefused) {
+				t.Errorf("cookie %q: GET %s = %d; want the uniform refusal", name, pathFleet, w.Code)
+			}
+		}
+	})
+}
+
+func TestBothDoorsLoginPageShowsBothForms(t *testing.T) {
+	t.Parallel()
+
+	password, _ := newBothDoorsDaemon(t)
+	page := password.get(t, pathLogin).Body.String()
+
+	if got := strings.Count(page, "<form"); got != 2 {
+		t.Fatalf("the page has %d forms; want 2:\n%s", got, page)
+	}
+	own := strings.Index(page, `action="`+pathLogin+`"`)
+	provider := strings.Index(page, `action="`+pathOIDCStart+`"`)
+	if own < 0 || provider < own {
+		t.Errorf("want the password form and then the provider form:\n%s", page)
+	}
+	if want := `<button class="button" type="submit">Sign in with ` + testOIDCName; !strings.Contains(page, want) {
+		t.Errorf("the page lacks %s:\n%s", want, page)
+	}
+}
