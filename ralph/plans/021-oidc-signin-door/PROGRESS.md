@@ -32,6 +32,7 @@ finished work.
 | T3 | `TestOIDCStartupRefusals`, `TestOIDCConfigFields`, `TestAccessAndOIDCRefuse`, `TestPasswordAndOIDCStart` | `internal/config/door_test.go:471:51: undefined: config.EnvOIDCIssuer` |
 | T4 | `TestOIDCDiscovery`, `TestOIDCAuthorizeURL`, `TestNewOIDCRefusesAnUnusableConfiguration` | `internal/access/oidc_test.go:31:48: undefined: OIDCVerifier` |
 | T5 | `TestOIDCExchange`, `TestOIDCVerifyIDToken` | `internal/access/oidc_test.go:336:18: v.Exchange undefined (type *OIDCVerifier has no field or method Exchange)` |
+| T6 | `TestOIDCAttemptCookie`, `TestOIDCSignInCookie`, `TestOIDCSignInEndsWhenConfigChanges` and the rest of `oidcdoor_test.go` | `internal/httpapi/oidcdoor_test.go:36:12: undefined: newOIDCDoor` |
 
 ## Iterations
 
@@ -160,3 +161,18 @@ Not tested: whether another unit-file test objects to those lines.
   `OIDCIdentity.Email` is already lower-cased and is empty unless `email_verified` is JSON `true`.
 - Choices: `client_secret_basic` form-encodes ID and secret first (RFC 6749 2.3.1). Time claims go through the
   existing `Validator.valid`, so `exp` is required, and `iat` and `nbf` are checked when present.
+
+### T6 (12/5/26): done
+
+- New `internal/httpapi/oidcdoor.go` and `oidcdoor_test.go`. Not wired into the server yet.
+- `go test ./internal/httpapi/ -run 'OIDC'` ok; `go test ./...` ok. Pre-commit: gofmt empty; build, vet, vet -tags tmux
+  ok; quickstart vet shows only the accepted line; lint `0 issues.` (default cache, as in T1); no `go.sum`; only the two
+  new files plus this notebook.
+- For T7/T7b: `newOIDCDoor(secret, cfg)`. Start: `consumedFull()`, `newAttempt()`, `a.challenge()`,
+  `issueAttempt(w, r, a)`. Callback: `readAttempt(r)`, compare `a.state`, `consume(a.state, a.expiry)`
+  (`errOIDCStateReplayed`, `errOIDCStatesFull`), `clearAttempt(w, r)`, `issue(w, r, subject, identity.SessionExpiry)`
+  (`errOIDCSignInExpired` when under a second is left). The door holds no `OIDCVerifier` and no allowlist; T7 adds them.
+- The config digest also covers the attempt cookie (data-model.md).
+- `TestOIDCAttemptChallengeIsS256` and `TestOIDCCookiesAreSecureOverTLS` were added after `oidcdoor.go`, so they have no
+  failing-before line of their own.
+- Lint (gosec G124) flags `http.Cookie` literals in tests: use `requestCookie(name, value)`.
