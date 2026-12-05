@@ -184,8 +184,11 @@ not for adult, kid or guest roles.
   uses, spent before any verification work.
 - **FR-019**: Sign-out MUST be behind layer 1 and the action gate, clear the cookie with attributes matching its issue,
   and answer with the sign-in page. Ending the provider's own session is out of scope.
-- **FR-020**: Each sign-in start, callback (allowed or denied) and sign-out MUST leave exactly one audit record carrying
-  the verified subject or none, and no credential material.
+- **FR-020**: Each sign-in start, callback (allowed or denied) and sign-out MUST leave exactly one audit record, with
+  the operator as caller on an allowed one and no credential material. The provider's subject is not recorded: it is
+  text the provider authored, and the trail carries none (the repo's FR-042 rule). Which allowlist entry kind matched
+  (subject or email) is recorded as a daemon-authored reason.
+
 - **FR-021**: Revocation at the provider MUST NOT be promised sooner than the sign-in's own end. The cookie is stateless,
   so a person switched off at the provider stays signed in until FR-014's limit. Back-channel logout is out of scope.
   Rotating the shared secret or changing the OIDC configuration ends every sign-in at once, and the README MUST say so.
