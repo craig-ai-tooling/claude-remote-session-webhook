@@ -171,10 +171,29 @@ func newKeySet(teamDomain string, clk clock) (*keySet, error) {
 	}
 
 	origin := u.Scheme + "://" + u.Host
+	keys, err := newKeySetAt(origin+certsPath, &http.Client{Timeout: fetchTimeout}, clk)
+	if err != nil {
+		return nil, err
+	}
+	keys.origin = origin
+	return keys, nil
+}
+
+// newKeySetAt builds a cache over a key-set address the caller has already
+// validated, fetched with the caller's client. It exists for an issuer that
+// publishes its keys somewhere other than certsPath: the timeout and redirect
+// rules travel with the client, so none is supplied here on its behalf.
+func newKeySetAt(keysURL string, client *http.Client, clk clock) (*keySet, error) {
+	if client == nil {
+		return nil, errors.New("access: no HTTP client provided for the signing key set; refusing to start")
+	}
+	if clk == nil {
+		return nil, errors.New("access: no clock provided for the signing key set; refusing to start")
+	}
+
 	return &keySet{
-		origin: origin,
-		url:    origin + certsPath,
-		client: &http.Client{Timeout: fetchTimeout},
+		url:    keysURL,
+		client: client,
 		clock:  clk,
 		floor:  refetchFloor,
 		keys:   make(map[string]*rsa.PublicKey),

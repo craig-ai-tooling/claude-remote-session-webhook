@@ -649,3 +649,66 @@ func TestKeySetURLIsDerivedFromTheTeamDomain(t *testing.T) {
 		}
 	}
 }
+
+// TestNewKeySetAtUsesTheGivenURLAndClient: a provider publishes its keys where
+// its discovery document says, and they are fetched under the caller's bounds,
+// so neither the path nor the client may be replaced on the way in.
+func TestNewKeySetAtUsesTheGivenURLAndClient(t *testing.T) {
+	t.Parallel()
+
+	const path = "/oauth/keys"
+	key := signingKey(t, 0)
+	body := keySetJSON(jwkFor(t, "k1", &key.PublicKey))
+	refusing := func() *http.Client {
+		return &http.Client{
+			Timeout:       fetchTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") },
+		}
+	}
+
+	t.Run("fetches the exact path", func(t *testing.T) {
+		t.Parallel()
+
+		srv := newKeyServer(t, body)
+		ks, err := newKeySetAt(srv.URL()+path, refusing(), newStepClock())
+		if err != nil {
+			t.Fatalf("newKeySetAt: %v", err)
+		}
+		mustKey(t, ks, "k1")
+		if paths := srv.requestedPaths(); len(paths) != 1 || paths[0] != path {
+			t.Fatalf("fetched %v, want exactly [%s]", paths, path)
+		}
+	})
+
+	t.Run("a 302 is refused by the given client", func(t *testing.T) {
+		t.Parallel()
+
+		// The target serves a good set, so only the client's CheckRedirect can
+		// be what refuses.
+		target := newKeyServer(t, body)
+		redirector := httptest.NewServer(http.RedirectHandler(target.URL()+path, http.StatusFound))
+		t.Cleanup(redirector.Close)
+
+		ks, err := newKeySetAt(redirector.URL+path, refusing(), newStepClock())
+		if err != nil {
+			t.Fatalf("newKeySetAt: %v", err)
+		}
+		if _, err := ks.key(context.Background(), "k1"); !errors.Is(err, errKeysUnobtainable) {
+			t.Fatalf("key through a redirect: %v, want %v", err, errKeysUnobtainable)
+		}
+		if n := target.fetchCount(); n != 0 {
+			t.Fatalf("the redirect target was fetched %d times, want 0", n)
+		}
+	})
+
+	t.Run("refuses a nil client or clock", func(t *testing.T) {
+		t.Parallel()
+
+		if _, err := newKeySetAt("https://provider.example/keys", nil, newStepClock()); err == nil {
+			t.Fatal("newKeySetAt accepted a nil client")
+		}
+		if _, err := newKeySetAt("https://provider.example/keys", refusing(), nil); err == nil {
+			t.Fatal("newKeySetAt accepted a nil clock")
+		}
+	})
+}

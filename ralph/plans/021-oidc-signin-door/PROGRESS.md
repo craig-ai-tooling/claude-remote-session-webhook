@@ -23,6 +23,7 @@ finished work.
 
 | Task | Test | Failure line before the change |
 |---|---|---|
+| T1 | `TestNewKeySetAtUsesTheGivenURLAndClient` | `internal/access/keys_test.go:673:14: undefined: newKeySetAt` |
 
 ## Iterations
 
@@ -57,3 +58,15 @@ safe-commit could not be run for this entry: the harness refused each call to it
 text in this command can't be checked before it runs", then "This command requires approval" for an unquoted form).
 The commit uses the loop's fallback, `git add` by name and `git commit`. Its syntax and build checks did not run.
 Only the two notebook files are in it.
+
+### T1 (12/5/26): done
+
+- `internal/access/keys.go`: added `newKeySetAt(keysURL, client, clk)`; `newKeySet` keeps its signature and validation,
+  calls it, then sets `origin`. `newKeySetAt` leaves `origin` empty, so an OIDC verifier takes its issuer from config.
+- `internal/access/keys_test.go`: added `TestNewKeySetAtUsesTheGivenURLAndClient`.
+- `go test ./internal/access/` ok. `git diff origin/main` removed-line count on the two test files: 0.
+- Pre-commit: `gofmt -l .` empty; build, vet, vet -tags tmux ok; quickstart vet shows only the accepted line;
+  lint `0 issues.`; no `go.sum`; `git status` lists only the two access files.
+- Lint was run WITHOUT the `GOLANGCI_LINT_CACHE=$(mktemp -d)` prefix: the headless harness asks approval for it.
+  `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2 run` on the default cache is accepted.
+- The harness also refuses a `python3` heredoc containing Go braces and quotes. Use the Edit tool.
