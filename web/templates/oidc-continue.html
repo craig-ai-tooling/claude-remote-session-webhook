@@ -1,0 +1,32 @@
+{{/*
+  The page POST /login/oidc answers with (spec 021, contracts/oidc-routes.md
+  step 5). It exists because of the browser door's own Content-Security-Policy:
+  `form-action 'self'` is applied by Chromium to the redirects that follow a form
+  submission, so a 303 from the sign-in button to the provider would be stopped
+  by the browser. A meta refresh is a new navigation rather than a form
+  submission, so it is not.
+
+  The authorization URL carries the attempt's state, nonce and PKCE challenge by
+  design; this page is the one place they appear in a body. It is sent no-store
+  like every page on this door, to the one browser that holds the matching
+  attempt cookie, and none of the three is useful without that cookie and the
+  provider's code.
+
+  No script and no style beyond the embedded stylesheet. The link is for a
+  browser that does not follow meta refresh.
+*/}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0; url={{ .To }}">
+<title>crswd — signing in</title>
+<link rel="stylesheet" href="/static/crswd.css">
+</head>
+<body>
+<main class="shell">
+<h1 class="brand">crswd <span class="brand-tag">session control</span></h1>
+<p><a class="button button-primary" href="{{ .To }}">Continue to {{ .Name }}</a></p>
+</main>
+</body>
+</html>

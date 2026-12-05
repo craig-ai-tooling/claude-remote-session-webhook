@@ -90,6 +90,9 @@ type oidcDoor struct {
 	issuer     string
 	sessionMax time.Duration
 
+	// name labels the sign-in control and the forwarding page's link.
+	name string
+
 	// configDigest is inside both MACs, so editing any setting that decides who
 	// gets in ends every outstanding sign-in (FR-015). That is also why the
 	// allowlist is not re-read per request.
@@ -140,6 +143,7 @@ func newOIDCDoor(secret []byte, cfg *config.Config) (*oidcDoor, error) {
 		emails:       slices.Clone(cfg.OIDCAllowedEmails),
 		key:          append([]byte(nil), secret...),
 		issuer:       cfg.OIDCIssuer,
+		name:         cfg.OIDCName,
 		sessionMax:   cfg.OIDCSessionMax,
 		configDigest: digest,
 		clock:        systemClock{},

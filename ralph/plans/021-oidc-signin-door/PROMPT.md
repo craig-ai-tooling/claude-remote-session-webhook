@@ -36,7 +36,7 @@ Everything you need is on disk.
 - Never create `go.sum`.
 - Never invent a requirement. The decisions in IMPLEMENTATION_PLAN.md and the spec documents are the requirements.
 - Never put a code, state, nonce, verifier, token, client secret, password or provider-supplied text in an error, a log line, an audit record or a page.
-- The authorization request URL is the one place state, nonce and challenge appear, by design.
+- The authorization request URL is the one place state, nonce and challenge appear, by design. It appears in the `oidc-continue.html` forwarding page and nowhere else.
 - Never change an existing test's assertion. Changing a helper's signature to follow a renamed function is allowed in T1 only.
 - Never weaken or skip a security check to make a test pass. If a test and a check disagree, stop with `- [!]`.
 - Never stage with `git add -A`.

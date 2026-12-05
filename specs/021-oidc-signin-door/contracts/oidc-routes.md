@@ -27,8 +27,13 @@ Registered only when the built layer 1 contains an OIDC door. In order:
 2. `s.logins.allow(sourceOf(r))` → refuse (`errLoginRateExceeded`). Same budget as `POST /login`.
 3. Provider metadata (cached, or fetched; R3) → refuse (`errOIDCProviderUnavailable`) on failure.
 4. Mint state, nonce, verifier (32 bytes each from `crypto/rand`). Consumed-state set full → refuse.
-5. Set `crsw_oidc_attempt` (data-model.md), answer `303` to
+5. Set `crsw_oidc_attempt` (data-model.md), answer `200` with the forwarding page `oidc-continue.html`: a
+   `<meta http-equiv="refresh" content="0; url=…">` and a "Continue to <oidc_name>" link, both to
    `authorization_endpoint?response_type=code&client_id&redirect_uri&scope=openid%20email&state&nonce&code_challenge&code_challenge_method=S256`.
+   Not a `303`: the browser door's CSP sends `form-action 'self'`, and Chromium applies it to the redirect that follows
+   a form submission, so a `303` to the provider is blocked (checked in Chromium 12/5/26). A meta refresh is a new
+   navigation, not a form submission. The page is `no-store` like every page on this door, and is the one body that
+   carries state, nonce and challenge.
 
 Refusals: the uniform 401 (`refuseBrowser`). Audit: `login.oidc.start`.
 

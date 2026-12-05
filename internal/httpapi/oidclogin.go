@@ -20,7 +20,15 @@ const (
 	pathOIDCStart       = "/login/oidc"
 	patternOIDCStart    = http.MethodPost + " " + pathOIDCStart
 	patternOIDCCallback = http.MethodGet + " " + config.OIDCCallbackPath
+	pageOIDCContinue    = "oidc-continue"
 )
+
+// oidcContinueView is what the forwarding page renders: where to send the
+// browser, and the provider's name for the link.
+type oidcContinueView struct {
+	To   string
+	Name string
+}
 
 // The refusals, for the trail and never for a caller.
 var (
@@ -51,7 +59,9 @@ func (s *Server) oidcStart(door *oidcDoor) http.HandlerFunc {
 		}
 		// No caller: nobody has proved anything yet.
 		AuditFrom(r.Context()).allow("")
-		http.Redirect(w, r, to, http.StatusSeeOther)
+		// A page rather than a 303: form-action 'self' stops a redirect that
+		// follows a form submission to another origin (oidc-continue.html).
+		s.renderPage(w, r, http.StatusOK, pageOIDCContinue, oidcContinueView{To: to, Name: door.name})
 	}
 }
 

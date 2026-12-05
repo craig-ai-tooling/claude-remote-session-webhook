@@ -23,6 +23,13 @@ finished work.
   `deploymentSpecific()` and are named in a prose paragraph of the unit file, never assigned. Both files added to
   "Files touched". T3b reopened.
 
+- 12/5/26, after the T8 block: the block was right. Checked in Chromium 1228 (Playwright): a form POST answered with
+  a 303 to another origin under `form-action 'self'` is blocked; a 200 page with a meta refresh reaches the provider.
+  Done in-session, not by the loop: `POST /login/oidc` now renders `web/templates/oidc-continue.html` (meta refresh
+  plus a "Continue to <name>" link), `oidcDoor` carries `name` from `OIDCName`, the start tests read the page via
+  `startedTo`, and `partials_test.go` lists the page as rendered and as having nobody to name. Contract step 5 and
+  research R5 amended. T8 reopened: its login page form still posts to `/login/oidc` as written.
+
 ## Failing-before evidence
 
 | Task | Test | Failure line before the change |

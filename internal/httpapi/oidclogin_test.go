@@ -9,11 +9,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,6 +101,33 @@ func (d *oidcDaemon) start(t *testing.T, site string) *httptest.ResponseRecorder
 	return w
 }
 
+// startedTo answers where an admitted start sends the browser: the forwarding
+// page's link, which its meta refresh names too.
+func startedTo(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
+	t.Helper()
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST %s = %d (%s); want %d and the forwarding page", pathOIDCStart, w.Code, w.Body.String(), http.StatusOK)
+	}
+	if got := w.Header().Get("Location"); got != "" {
+		t.Fatalf("the start answered a Location (%q); form-action 'self' would stop that redirect", got)
+	}
+	body := w.Body.String()
+	m := regexp.MustCompile(`<a class="button button-primary" href="([^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("the forwarding page has no link: %s", body)
+	}
+	raw := html.UnescapeString(m[1])
+	if !strings.Contains(body, `<meta http-equiv="refresh" content="0; url=`+m[1]+`">`) {
+		t.Errorf("the forwarding page's meta refresh does not name its link")
+	}
+	to, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal("the forwarding page's link is not a URL")
+	}
+	return to
+}
+
 // startRefused asserts the uniform refusal, no cookie, and the trail's reason.
 func (d *oidcDaemon) startRefused(t *testing.T, w *httptest.ResponseRecorder, want error) {
 	t.Helper()
@@ -134,8 +163,8 @@ func TestOIDCRoutesExistOnlyWithAnOIDCDoor(t *testing.T) {
 		t.Parallel()
 
 		d := newOIDCDaemon(t, newOIDCProvider(t).URL)
-		if w := d.start(t, ""); w.Code != http.StatusSeeOther {
-			t.Errorf("POST %s = %d; want %d", pathOIDCStart, w.Code, http.StatusSeeOther)
+		if w := d.start(t, ""); w.Code != http.StatusOK {
+			t.Errorf("POST %s = %d; want %d", pathOIDCStart, w.Code, http.StatusOK)
 		}
 
 		page := httptest.NewRecorder()
@@ -230,8 +259,8 @@ func TestOIDCStartRefusesCrossSite(t *testing.T) {
 			if n := p.requests.Load(); n != 0 {
 				t.Errorf("a refused start reached the provider %d time(s)", n)
 			}
-			if w := d.start(t, secFetchSiteSameOrigin); w.Code != http.StatusSeeOther {
-				t.Errorf("the operator's own start = %d; want %d", w.Code, http.StatusSeeOther)
+			if w := d.start(t, secFetchSiteSameOrigin); w.Code != http.StatusOK {
+				t.Errorf("the operator's own start = %d; want %d", w.Code, http.StatusOK)
 			}
 		})
 	}
@@ -282,13 +311,7 @@ func TestOIDCStartSendsPKCEStateNonce(t *testing.T) {
 	seen := map[string]bool{}
 	for range 2 {
 		w := d.start(t, secFetchSiteSameOrigin)
-		if w.Code != http.StatusSeeOther {
-			t.Fatalf("POST %s = %d (%s); want %d", pathOIDCStart, w.Code, w.Body.String(), http.StatusSeeOther)
-		}
-		to, err := url.Parse(w.Header().Get("Location"))
-		if err != nil {
-			t.Fatal("the Location is not a URL")
-		}
+		to := startedTo(t, w)
 		if got := to.Scheme + "://" + to.Host + to.Path; got != p.URL+"/authorize" {
 			t.Errorf("redirected to %s; want the provider's authorization endpoint", got)
 		}
@@ -501,14 +524,7 @@ func (d *oidcDaemon) begin(t *testing.T) signInAttempt {
 	t.Helper()
 
 	w := d.start(t, secFetchSiteSameOrigin)
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("POST %s = %d; want %d", pathOIDCStart, w.Code, http.StatusSeeOther)
-	}
-	to, err := url.Parse(w.Header().Get("Location"))
-	if err != nil {
-		t.Fatal("the Location is not a URL")
-	}
-	q := to.Query()
+	q := startedTo(t, w).Query()
 	return signInAttempt{
 		cookie:    onlyCookie(t, w),
 		state:     q.Get("state"),

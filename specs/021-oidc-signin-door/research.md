@@ -60,7 +60,9 @@ Facts below were read from the code on 2026-12-05 (branch `021-oidc-signin-door`
 | `GET /login/oidc/callback` | yes | yes | **admitted** | OIDC door |
 | `POST /logout` | no (action gate) | n/a | gate | password or OIDC door |
 
-- **Decision**: The sign-in start is a POST from the sign-in page, not a GET.
+- **Decision**: The sign-in start is a POST from the sign-in page, not a GET. It answers a `200` forwarding page
+  (meta refresh plus a link) rather than a `303`, because `form-action 'self'` in the door's CSP blocks a redirect to
+  another origin after a form submission in Chromium (amended 12/5/26, found by the T8 block, checked in Chromium).
 - **Rationale**: A GET start could be triggered by `<img src>` on a hostile page and spend the operator's budget, the
   reason `GET /login` is off the budget. The callback is necessarily a cross-site top-level navigation from the
   provider, so `crossSite` cannot apply to it; the attempt cookie, `state`, PKCE and `nonce` are what bind it.
