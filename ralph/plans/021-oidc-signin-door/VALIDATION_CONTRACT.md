@@ -14,7 +14,7 @@ the repository root. Each line says how it is checked. Source: `specs/021-oidc-s
 - Existing door tests are unchanged in assertion: `git diff origin/main -- internal/httpapi/password_test.go internal/httpapi/logout_test.go internal/access/claims_test.go internal/access/allowlist_test.go | grep -c '^-[^-]'` prints `0`.
 - The routes exist only with an OIDC door: `grep -n 'oidcDoorOf(browser)' internal/httpapi/server.go` prints at least one line, and `grep -n 'OIDCIssuer' internal/httpapi/server.go` shows it used in `verifiedLayer1`.
 - Outbound calls refuse redirects: `grep -n 'CheckRedirect' internal/access/oidc.go` prints at least one line.
-- Docs: `grep -c 'OIDC' docs/security.md` ≥ 5; `grep -n 'login/oidc/callback' README.md` prints a line; `grep -n 'oidc_issuer' config.example .env.example` prints lines in both.
+- Docs: `grep -c 'OIDC' docs/security.md` ≥ 5; `grep -n 'login/oidc/callback' README.md` prints a line; `grep -n 'oidc_issuer' config.example` and `grep -n 'CRSW_OIDC_ISSUER' .env.example` each print a line (the env file uses the environment spelling; corrected 12/5/26 after the F1 block).
 
 ## The suites and the guardrails
 

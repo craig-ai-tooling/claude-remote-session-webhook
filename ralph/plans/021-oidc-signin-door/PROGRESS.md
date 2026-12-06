@@ -355,3 +355,32 @@ Not run as written:
   `git diff --stat origin/main -- internal/` lists changes only in `access`, `audit`, `config` and `httpapi`.
 
 Still open from earlier iterations: neither sign-in button has been pressed in a real browser since T8 and T10.
+
+### F1 (12/5/26, finished in-session after the F1 block)
+
+The block was right: the contract line grepped `.env.example` for `oidc_issuer`, but that file uses the environment
+spelling. VALIDATION_CONTRACT.md corrected to grep `CRSW_OIDC_ISSUER` there. Every contract line was then re-run in
+session, independently of the loop's table, at the tree after this commit's parent:
+
+| Check | Result |
+|---|---|
+| StartupRefusals / Discovery / VerifyIDToken / Exchange / CallbackRefuses subtests | 31 / 12 / 26 / 7 / 23 |
+| Named contract tests | 9 of 9 |
+| Removed lines in existing door tests | 0 |
+| `oidcDoorOf(browser)`, `OIDCIssuer` in server.go, `CheckRedirect` in oidc.go | present |
+| Docs and examples greps | all print |
+| build, `go test ./...`, `go vet -tags tmux`, filtered quickstart vet | clean |
+| golangci-lint v2.12.2 | 0 issues |
+| go.sum, go.mod, new packages, gofmt | none / unchanged / none / clean |
+
+Browser run, not a test: the built binary with password and OIDC doors, a stub RS256 provider on loopback, Chromium
+1228 through Playwright. `/login` shows both forms; "Sign in with Home" goes `/login/oidc` (forwarding page) to the
+provider to the callback and lands on `/` with only `crsw_dashboard_oidc` (HttpOnly, SameSite=Lax); the trail shows
+`login.oidc.callback` allow "admitted by email"; settings Network says "This dashboard signs in with a password or
+through Home."; Sign out clears every cookie and the fleet then answers 401. Repeated runs hit the shared sign-in
+budget and were refused, as designed.
+
+Not done: the Home Login run in quickstart.md section 2 (needs a home-panel app Craig approves), and the
+Cloudflare Access login method for crswd.craigcloud.io (section 3, follow-up T026).
+
+Also fixed: two mid-sentence bolds T11 added to docs/security.md.

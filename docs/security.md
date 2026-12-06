@@ -102,7 +102,7 @@ changes the host.
 
 #### The two routes in front of layer 1
 
-`GET /login` and `POST /login`, with the OIDC door's two routes below, are the **only**
+`GET /login` and `POST /login`, with the OIDC door's two routes below, are the only
 routes this daemon registers ahead of layer 1, and they exist so there is a way to obtain
 the cookie everything else demands.
 That sentence is worth being nervous about, so what bounds it is written here rather
@@ -245,7 +245,7 @@ settings above, and restarting. An operator who wants a shorter window lowers
 `oidc_session_max`.
 
 **Outbound calls** (discovery, keys, token exchange) are https, or http on a loopback IP
-literal. Each has a 5 second timeout and a 64 KiB body cap, and **follows no redirect**,
+literal. Each has a 5 second timeout and a 64 KiB body cap, and follows no redirect,
 which at the token endpoint would carry the client secret somewhere unchecked. A failed
 discovery is not retried for 60 seconds, and keys are refetched only on an unknown `kid`,
 no faster than that.
