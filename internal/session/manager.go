@@ -1466,6 +1466,29 @@ func (m *Manager) commandForMode(mode Mode) (string, error) {
 	}
 }
 
+// ModeSwitch is the mode SetMode would move this session to, or empty where
+// SetMode would refuse: a dead session, a Codex one, no command for the other
+// mode, or a destination command that is not Claude Code. It runs SetMode's own
+// checks and changes nothing, so a dashboard that draws a switch only where this
+// answers is one whose switch the route can carry out.
+func (m *Manager) ModeSwitch(s Session) Mode {
+	if s.ID == "" || s.State == StateDead || m.specOf(s).Name == harness.Codex {
+		return ""
+	}
+	target := ModeRemote
+	if s.Mode(m.remoteControlCommand) == ModeRemote {
+		target = ModeLocal
+	}
+	name, err := m.commandForMode(target)
+	if err != nil {
+		return ""
+	}
+	if _, err := m.resolveStartCommand(name); err != nil {
+		return ""
+	}
+	return target
+}
+
 // requireClaudeTarget is the second line behind the config loader: remote
 // control is a Claude Code feature, so a mode switch or a browser create whose
 // target command is Codex is refused rather than typed into a pane. Only Codex
@@ -1618,6 +1641,12 @@ func (m *Manager) SetMode(ctx context.Context, s Session, mode Mode) (Session, e
 	// does: re-reading the store would cost a second lock for the one field this
 	// method is the writer of.
 	s.StartCommand = target
+	// The journal is what a reboot replays when tmux no longer has the session.
+	// Without this line it still names the old command, and a session switched
+	// off remote control comes back with it on.
+	if err := m.journal.Append(reviveRecord(s, journalModeChanged)); err != nil {
+		return Session{}, fmt.Errorf("journal the mode of session %s: %w", s.ID, err)
+	}
 
 	// Beside the store mutation rather than in the handler that asked for one,
 	// like every other emit here. No record entered or left, and the card an open

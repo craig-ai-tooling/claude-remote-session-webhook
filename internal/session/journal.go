@@ -50,6 +50,11 @@ const (
 	// session is in. Codex picks its own id, so the daemon cannot record one at
 	// create; without this line a recreated shell would have nothing to resume.
 	journalDiscovered = "discovered"
+
+	// journalModeChanged is an operator switching a running session between
+	// local and remote control. The record carries the new start command, so a
+	// session recreated after a reboot comes back in the mode it was left in.
+	journalModeChanged = "mode-changed"
 )
 
 // journalRecord is one line of the journal.
