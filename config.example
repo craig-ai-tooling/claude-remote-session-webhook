@@ -225,6 +225,40 @@ version = 1
 # front of the daemon, or choose it knowing.
 # dashboard_password = paste a long random passphrase here
 
+# The OpenID Connect door, optional. LAN or your own proxy only: it carries the
+# password door's exposure rule. A public install keeps Cloudflare Access as its
+# door and adds the provider as an Access login method instead. It cannot be
+# combined with the Access values; it may sit beside dashboard_password. The
+# issuer, client ID and redirect URL are set together or not at all.
+# Default: none.
+# oidc_issuer = https://id.example.com
+
+# The client ID the provider registered for this daemon. Default: none.
+# oidc_client_id = crswd
+
+# The client secret, at least 32 characters. Secret: file mode 0600.
+# Default: none, a public client.
+# oidc_client_secret = paste the client secret from your provider here
+
+# The callback URL registered at the provider. Default: none.
+# oidc_redirect_url = https://crswd.example.com/login/oidc/callback
+
+# The provider's name on the sign-in control. Default: the issuer's host.
+# oidc_name = Home Login
+
+# Comma-separated subjects admitted. This, the emails, or both. Secret.
+# Default: none.
+# oidc_allowed_subjects = subject-id-from-your-provider
+
+# Comma-separated verified addresses admitted. Secret. Default: none.
+# oidc_allowed_emails = you@example.com
+
+# Authentication methods every sign-in must carry. Default: none.
+# oidc_required_amr = passkey
+
+# The longest one sign-in lasts, 5m to 24h. Default: 12h.
+# oidc_session_max = 12h
+
 
 # --- Bounds on what the dashboard may hold open and believe. ---
 

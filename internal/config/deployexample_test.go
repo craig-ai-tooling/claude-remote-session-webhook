@@ -269,7 +269,16 @@ func deploymentSpecific() map[string]bool {
 		config.EnvAccessAllowedEmails: true,
 		// The browser door itself on a daemon with no Cloudflare in front of it,
 		// which makes it the last value in this repository that may be committed.
-		config.EnvDashboardPassword: true,
+		config.EnvDashboardPassword:   true,
+		config.EnvOIDCIssuer:          true,
+		config.EnvOIDCClientID:        true,
+		config.EnvOIDCClientSecret:    true,
+		config.EnvOIDCRedirectURL:     true,
+		config.EnvOIDCName:            true,
+		config.EnvOIDCAllowedSubjects: true,
+		config.EnvOIDCAllowedEmails:   true,
+		config.EnvOIDCRequiredAMR:     true,
+		config.EnvOIDCSessionMax:      true,
 	}
 }
 

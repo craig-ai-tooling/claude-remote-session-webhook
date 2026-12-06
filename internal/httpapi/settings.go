@@ -207,7 +207,8 @@ type doorFacts struct {
 // than a second one that agrees with it today.
 func doorFactsOf(door layer1) doorFacts {
 	_, password := passwordDoorOf(door)
-	return doorFacts{Sentence: doorSentence(door), SignOut: password}
+	_, provider := oidcDoorOf(door)
+	return doorFacts{Sentence: doorSentence(door), SignOut: password || provider}
 }
 
 // updatePanel is the Updates section: what is running, what is available, and
@@ -318,7 +319,8 @@ const (
 // daemon acted on, or whether it had built either.
 //
 // Four sentences here and a fifth in bypass_dev.go, all of them constants, none
-// of them naming a value. In particular the password door's says that the door
+// of them naming a value. The OIDC door's is composed in doorSentence, because it
+// names the provider by its configured label. In particular the password door's says that the door
 // is the password and never a word about what the password is — the presence of
 // one is already the `present` its own row renders, and this sentence adds
 // nothing to it.
@@ -363,6 +365,10 @@ func doorSentence(door layer1) string {
 	switch d := door.(type) {
 	case *passwordDoor:
 		return doorSentencePassword
+	case *oidcDoor:
+		return "This dashboard signs in through " + d.name + "."
+	case eitherDoor:
+		return "This dashboard signs in with a password or through " + d.oidc.name + "."
 	case closedDoor:
 		return doorSentenceClosed
 	case assertionDoor:
@@ -536,6 +542,18 @@ func settingValue(cfg *config.Config, name string) (value string, known bool) {
 		return cfg.AccessTeamDomain, true
 	case config.EnvAccessAUD:
 		return cfg.AccessAUD, true
+	case config.EnvOIDCIssuer:
+		return cfg.OIDCIssuer, true
+	case config.EnvOIDCClientID:
+		return cfg.OIDCClientID, true
+	case config.EnvOIDCRedirectURL:
+		return cfg.OIDCRedirectURL, true
+	case config.EnvOIDCName:
+		return cfg.OIDCName, true
+	case config.EnvOIDCRequiredAMR:
+		return strings.Join(cfg.OIDCRequiredAMR, ","), true
+	case config.EnvOIDCSessionMax:
+		return cfg.OIDCSessionMax.String(), true
 	case config.EnvMaxStreams:
 		return strconv.Itoa(cfg.MaxStreams), true
 	case config.EnvPaneBound:
@@ -615,6 +633,12 @@ func secretConfigured(cfg *config.Config, name string) (configured, known bool) 
 		// operator has to be able to read. The length behind it is not: the cell
 		// says one of two words either way.
 		return len(cfg.DashboardPassword) > 0, true
+	case config.EnvOIDCClientSecret:
+		return len(cfg.OIDCClientSecret) > 0, true
+	case config.EnvOIDCAllowedSubjects:
+		return len(cfg.OIDCAllowedSubjects) > 0, true
+	case config.EnvOIDCAllowedEmails:
+		return len(cfg.OIDCAllowedEmails) > 0, true
 	default:
 		return false, false
 	}
@@ -722,7 +746,9 @@ func settingSectionOf(key string) string {
 	switch key {
 	case "listen",
 		"access_enabled", "access_team_domain", "access_aud", "access_allowed_emails",
-		"dashboard_password", "shared_secret":
+		"dashboard_password", "shared_secret",
+		"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_redirect_url", "oidc_name",
+		"oidc_allowed_subjects", "oidc_allowed_emails", "oidc_required_amr", "oidc_session_max":
 		return sectionNetwork
 	case "allowed_roots", "workdir_suggestions", "discover_roots",
 		"start_command", "start_commands", "remote_control_command", "session_environment",

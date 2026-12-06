@@ -195,6 +195,10 @@ func newPasswordDoor(secret, password []byte) (*passwordDoor, error) {
 // the server did not build is a wiring defect, and a wiring defect must not be
 // what puts a login form on the network.
 func passwordDoorOf(door layer1) (*passwordDoor, bool) {
+	// Beside a provider it is one half of eitherDoor (spec 021).
+	if both, ok := door.(eitherDoor); ok {
+		return both.password, true
+	}
 	d, ok := door.(*passwordDoor)
 	return d, ok
 }

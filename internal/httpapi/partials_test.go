@@ -3516,10 +3516,13 @@ func renderedPages(t *testing.T) map[string]string {
 			Header:   headerView{Operator: operator},
 			Message:  emptyView{Title: notFoundTitle, Body: notFoundBody},
 		}),
-		// Against no data at all, which is what loginPage passes it: nothing on
-		// that page is a fact about this daemon, and a view struct would be an
-		// invitation to add one.
-		"login": renderComponent(t, "login", nil),
+		// As a password daemon's loginPage composes it: which forms to draw, and
+		// no other fact about this daemon.
+		"login": renderComponent(t, "login", loginView{Password: true}),
+		"oidc-continue": renderComponent(t, "oidc-continue", oidcContinueView{
+			To:   "https://id.example/authorize?response_type=code&state=s",
+			Name: "id.example",
+		}),
 	}
 
 	unrendered := make(map[string]bool, len(pages))
@@ -3565,6 +3568,9 @@ func renderedPages(t *testing.T) map[string]string {
 // the whole reason this is a named list and not a shape the loop skips.
 var pagesWithNobodyToName = map[string]string{
 	"login": "served before there is an operator to name, which is what it is for",
+	// The step between the sign-in button and the provider (spec 021): the same
+	// stranger, one request later, still unidentified.
+	"oidc-continue": "served between the sign-in button and the provider, before there is an operator to name",
 }
 
 // TestEveryPageCarriesTheHeader is FR-011's word "every", and SC-003.

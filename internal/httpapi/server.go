@@ -459,10 +459,11 @@ func NewWith(cfg *config.Config, tmux tmuxctl.Controller, trail *audit.Logger) (
 }
 
 // verifiedLayer1 is the door's first layer as the shipping build builds it, and
-// **the one place a door is chosen**. It returns exactly one of three things: the
-// validator that verifies a Cloudflare Access assertion against the account's
-// published keys, the password door that verifies a cookie this daemon signed
-// (M12/T003), or the closed door that admits nobody.
+// **the one place a door is chosen**. It returns exactly one of: the validator
+// that verifies a Cloudflare Access assertion against the account's published
+// keys, the password door that verifies a cookie this daemon signed (M12/T003),
+// the provider door (spec 021), the pair of those two, or the closed door that
+// admits nobody.
 //
 // One place, because the alternative is a browser middleware that asks which
 // door it is holding — and closedDoor's own comment says what that costs. The
@@ -490,6 +491,17 @@ func verifiedLayer1(cfg *config.Config) (layer1, error) {
 		}
 		return assertionDoor{validator: v, door: doorSentenceAccess}, nil
 
+	case len(cfg.DashboardPassword) > 0 && cfg.OIDCIssuer != "":
+		password, err := newPasswordDoor(cfg.SharedSecret, cfg.DashboardPassword)
+		if err != nil {
+			return nil, err
+		}
+		provider, err := newOIDCDoor(cfg.SharedSecret, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return eitherDoor{password: password, oidc: provider}, nil
+
 	case len(cfg.DashboardPassword) > 0:
 		d, err := newPasswordDoor(cfg.SharedSecret, cfg.DashboardPassword)
 		if err != nil {
@@ -498,8 +510,15 @@ func verifiedLayer1(cfg *config.Config) (layer1, error) {
 		}
 		return d, nil
 
+	case cfg.OIDCIssuer != "":
+		d, err := newOIDCDoor(cfg.SharedSecret, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
+
 	default:
-		// Neither configured means a dashboard that admits nobody, rather than a
+		// None configured means a dashboard that admits nobody, rather than a
 		// daemon that will not start (#70). The API is untouched — it has never had
 		// anything to do with layer 1.
 		return closedDoor{}, nil
@@ -913,12 +932,12 @@ func newServer(
 	for _, a := range assets {
 		s.handleBrowser(a.pattern, audit.ActionDashboardAsset, s.serveAsset(a))
 	}
-	// The sign-in page and the form it posts (M12/T004), and the only two routes
-	// this daemon ever registers in front of layer 1 — see login.go for what makes
-	// that safe.
+	// The sign-in page, the form it posts (M12/T004) and the provider sign-in's
+	// two routes (spec 021): the only routes this daemon ever registers in front
+	// of layer 1 — see login.go and oidclogin.go for what makes that safe.
 	//
-	// **Registered only when the password door is the layer 1 this server was
-	// actually built with**, which is what this assertion asks. Not "the Config
+	// **Registered only when the password or OIDC door is the layer 1 this server
+	// was actually built with**, which is what these assertions ask. Not "the Config
 	// names a password": that is intent, and a daemon whose file named a door the
 	// server did not build is a wiring defect, which must never be the thing that
 	// puts a login form on the network. The distinction is mayBindOffLoopback's,
@@ -936,10 +955,22 @@ func newServer(
 	// layer 1: it goes through handleAction like every other mutating browser
 	// route, because by the time it runs the caller holds the credential the other
 	// two exist to produce. See logout.go.
-	if door, ok := passwordDoorOf(browser); ok {
+	password, hasPassword := passwordDoorOf(browser)
+	provider, hasOIDC := oidcDoorOf(browser)
+	if hasPassword || hasOIDC {
 		s.handleLogin(patternLoginPage, audit.ActionLoginView, s.loginPage)
-		s.handleLogin(patternLoginSubmit, audit.ActionLoginSubmit, s.login(door))
-		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(door))
+	}
+	// Once for the built door, never once per half of it: the pair clears both
+	// cookies itself, and a second registration of one pattern panics.
+	if out, ok := browser.(cookieDoor); ok {
+		s.handleAction(patternLogout, audit.ActionLoginSignOut, s.logout(out))
+	}
+	if hasPassword {
+		s.handleLogin(patternLoginSubmit, audit.ActionLoginSubmit, s.login(password))
+	}
+	if hasOIDC {
+		s.handleLogin(patternOIDCStart, audit.ActionLoginOIDCStart, s.oidcStart(provider))
+		s.handleLogin(patternOIDCCallback, audit.ActionLoginOIDCCallback, s.oidcCallback(provider))
 	}
 	s.handleUnrouted()
 	return s, nil
@@ -1505,7 +1536,7 @@ func mayBindOffLoopback(cfg *config.Config, door layer1) bool {
 	if _, closed := door.(closedDoor); closed {
 		return false
 	}
-	return cfg.AccessTeamDomain != "" || len(cfg.DashboardPassword) > 0
+	return cfg.AccessTeamDomain != "" || len(cfg.DashboardPassword) > 0 || cfg.OIDCIssuer != ""
 }
 
 // assertBindAddress re-checks the configured address (FR-005).

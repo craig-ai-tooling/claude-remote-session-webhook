@@ -749,6 +749,59 @@ action gate on anything that changes the host. What bounds a guess is a sixteen
 character minimum, a budget of six attempts a minute per source address, and a
 refusal that says nothing about which of the two sides was wrong.
 
+### Sign in through an OpenID Connect provider
+
+A third, optional browser door: sign-in through an OpenID Connect provider you name.
+It is off unless `oidc_issuer` is set, and any conforming provider that signs ID
+tokens with RS256 will do. It may stand alone or beside `dashboard_password`, in which
+case the login page offers both. It never sits beside Access: that refuses at startup.
+
+**For a LAN or your own proxy only**, never a public hostname with no edge in front.
+**A public install keeps Cloudflare Access and adds the provider as an Access login
+method** in Cloudflare Zero Trust. crswd needs no change for that.
+
+**1 · Register crswd at the provider.** The redirect URL is
+`https://<your-host>/login/oidc/callback`, exactly as the config states it. Register a
+confidential client if the provider offers one. Leave the secret out for a public one.
+
+**2 · Add the settings.** Home Login at `home.craigcloud.io` as the worked example,
+behind a TLS proxy with the daemon on loopback:
+
+```
+oidc_issuer = https://home.craigcloud.io
+oidc_client_id = crswd-lan
+oidc_client_secret = <from your secret store>
+oidc_redirect_url = https://<your-host>/login/oidc/callback
+oidc_name = Home
+oidc_allowed_emails = you@example.com
+oidc_required_amr = passkey
+oidc_session_max = 1h
+```
+
+| Key | What it is |
+|---|---|
+| `oidc_issuer`, `oidc_client_id`, `oidc_redirect_url` | Required together |
+| `oidc_client_secret` | For a confidential client. At least 32 characters |
+| `oidc_allowed_subjects`, `oidc_allowed_emails` | Who is admitted. At least one list is required. An email counts only when the provider says it is verified |
+| `oidc_name` | The name on the sign-in button. Defaults to the issuer's host |
+| `oidc_required_amr` | Authentication methods every sign-in must carry |
+| `oidc_session_max` | How long a sign-in lasts: `5m` to `24h`, default `12h` |
+
+Each key is also a `CRSW_OIDC_*` variable, listed under [Configuration](#configuration).
+The file must be mode `0600`.
+
+**3 · Check, restart, browse to `/login`.**
+
+```bash
+crswd config check
+systemctl --user restart crswd
+```
+
+**Signing out and revocation.** Sign out under Settings ends this browser's cookie, not
+the provider's session. Disabling a person at the provider does not end a sign-in they
+already hold here. It lasts until the cookie expires, so keep `oidc_session_max` short.
+The rest of the rules are in [`docs/security.md`](docs/security.md).
+
 ### Verifying the exposure model
 
 **Behind the tunnel** — the daemon must be reachable no other way:
@@ -805,6 +858,15 @@ stands in for the permission prompt that is gone.
 | `CRSW_ACCESS_AUD` | all three, or none | none | The Access application's AUD tag, compared for equality and never parsed |
 | `CRSW_ACCESS_ALLOWED_EMAILS` | all three, or none | none | Comma-separated addresses admitted to the dashboard. An entry that is empty or carries a space refuses. **Treated as a secret** |
 | `CRSW_DASHBOARD_PASSWORD` | no | none | The browser door for a daemon with no Cloudflare in front of it. Shorter than 16 characters refuses; set alongside Access, refuses. **Treated as a secret**, so it is never rendered and never editable from the browser. Without TLS in front of the daemon it crosses the network in clear |
+| `CRSW_OIDC_ISSUER` | issuer, client ID and redirect URL, or none | none | The OpenID Connect provider's issuer, compared byte for byte. `https://`, or `http://` on a loopback IP literal; credentials, a query or a fragment refuse. Set alongside Access, refuses; may sit beside `CRSW_DASHBOARD_PASSWORD` |
+| `CRSW_OIDC_CLIENT_ID` | with the issuer | none | The client ID the provider registered for this daemon |
+| `CRSW_OIDC_CLIENT_SECRET` | no | none: a public client | The client secret. Shorter than 32 characters refuses. **Treated as a secret** |
+| `CRSW_OIDC_REDIRECT_URL` | with the issuer | none | The callback URL registered at the provider. An absolute `http` or `https` URL whose path is `/login/oidc/callback` |
+| `CRSW_OIDC_NAME` | no | the issuer's host | The provider's name on the sign-in control. At most 40 printable characters |
+| `CRSW_OIDC_ALLOWED_SUBJECTS` | this, the emails, or both | none | Comma-separated subject identifiers admitted. With the issuer set and both allowlists empty, refuses. **Treated as a secret** |
+| `CRSW_OIDC_ALLOWED_EMAILS` | this, the subjects, or both | none | Comma-separated addresses admitted when the provider says they are verified. **Treated as a secret** |
+| `CRSW_OIDC_REQUIRED_AMR` | no | none | Comma-separated authentication methods a sign-in must all carry, such as `passkey`. A token outside `[a-z0-9_-]` refuses |
+| `CRSW_OIDC_SESSION_MAX` | no | `12h` | The longest one sign-in lasts, from `5m` to `24h` |
 | `CRSW_MAX_STREAMS` | no | `10` | Live output streams open at once. Below 1 refuses |
 | `CRSW_PANE_BOUND` | no | `200` | The largest screen a pane capture may return, in lines. A capture past it is refused, never shortened |
 | `CRSW_START_COMMAND` | no | `claude --dangerously-skip-permissions` | The command line bound to the name `default`. Empty, or carrying a `;` or a control character, refuses |

@@ -1,8 +1,14 @@
 {{/*
   The sign-in page — the one page this daemon serves to somebody it has not
   identified (M12/T004). It exists only on a daemon whose configured layer 1 is
-  the dashboard password; where Cloudflare Access is the door, this route is not
-  registered at all and the path is one nothing claims.
+  the dashboard password or an OpenID Connect provider (spec 021); where
+  Cloudflare Access is the door, this route is not registered at all and the path
+  is one nothing claims.
+
+  It draws only the forms the built door answers. The provider's is one button
+  posting to /login/oidc, primary unless the password form already holds the
+  view's one primary. Its label is the one configured name, the single fact
+  about this daemon the page states.
 
   It carries no header, and that is the one deliberate departure from every other
   page in this tree. The masthead exists so it is never ambiguous whose
@@ -50,13 +56,16 @@
 <body>
 <main class="shell">
 <h1 class="brand">crswd <span class="brand-tag">session control</span></h1>
-<form class="field" method="post" action="/login">
+{{ if .Password }}<form class="field" method="post" action="/login">
 <div class="field">
 <label class="field-label" for="login-password">Password</label>
 <input class="field-input" id="login-password" type="password" name="password" required autocomplete="current-password">
 </div>
 <button class="button button-primary" type="submit">Sign in</button>
 </form>
-</main>
+{{ end }}{{ with .OIDCName }}<form class="field" method="post" action="/login/oidc">
+<button class="button{{ if not $.Password }} button-primary{{ end }}" type="submit">Sign in with {{ . }}</button>
+</form>
+{{ end }}</main>
 </body>
 </html>

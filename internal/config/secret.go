@@ -22,11 +22,15 @@ package config
 // what keeps the password out of the settings page's form as well as out of its
 // value column. A password settable from the page it protects is not a door.
 //
+// The three oidc_ keys (spec 021): the client secret is a credential, and the two
+// allowlists are secret for the reason access_allowed_emails is.
+//
 // Keys are the file spelling — the environment variable minus CRSW_,
 // lower-cased — because that is the spelling both callers hold: one reads it off
 // a line of the operator's file, the other renders it in a column.
 func IsSecret(key string) bool {
-	return key == "shared_secret" || key == "access_allowed_emails" || key == "dashboard_password"
+	return key == "shared_secret" || key == "access_allowed_emails" || key == "dashboard_password" ||
+		key == "oidc_client_secret" || key == "oidc_allowed_subjects" || key == "oidc_allowed_emails"
 }
 
 // IsBool reports whether a configuration key holds a true/false setting.

@@ -25,20 +25,23 @@ policies; **no path gets an edge bypass**, and each door still needs its own ans
 | Web dashboard | A browser, operated by a human | The identity policy: Google IdP, one allowlisted address | Layer 1 — the forwarded `Cf-Access-Jwt-Assertion` is genuine, is the **identity** shape, and names an allowlisted email. A route that **changes** something adds the action gate below |
 | API | The companion Claude skill, or any script | An Access **service token**, sent as `CF-Access-Client-Id` + `CF-Access-Client-Secret` | HMAC-SHA256 signature, timestamp, replay, per-session token. The assertion is ignored entirely |
 
-**Since M12 the browser door's layer 1 is one of three, and the API door's is none of
-them.** The API has never consulted an assertion and does not consult a cookie either;
+**The browser door's layer 1 is built from three doors (Access, password, OIDC), and the
+API door uses none of them.** The API has never consulted an assertion and does not consult a cookie either;
 what changes below is only what the *browser* door verifies:
 
 | Layer 1 | Configured by | Verifies | Deployment |
 |---|---|---|---|
 | Access validator | `access_enabled` + the three Access values | The forwarded assertion, as above | On the internet, behind a tunnel |
 | **Password door** | `dashboard_password` | A cookie this daemon signed, proving the holder knew the password | On an internal network, with no Cloudflare in front of it |
-| Closed door | Neither | Nothing. It admits nobody | A daemon with no dashboard, which is what an unconfigured one is |
+| **OIDC door** | `oidc_issuer` and the rest of its group | A cookie this daemon signed after verifying an ID token from the configured provider | On an internal network, or behind the operator's own proxy |
+| Password and OIDC | Both of the two above | Either cookie, each by its own door's check | As the OIDC door, with the password as the way in when the provider is down |
+| Closed door | None of the above | Nothing. It admits nobody | A daemon with no dashboard, which is what an unconfigured one is |
 
-**They are mutually exclusive and the selection happens once**, at
-`httpapi.verifiedLayer1`, which returns one of the three. Configuring both is a startup
-failure — `config.Validate` refuses it rather than picking a winner, because which door
-is live decides who may execute code on this host. **There is no branch in the browser
+**Access stands alone, and the selection happens once**, at `httpapi.verifiedLayer1`.
+Access with a password, or Access with OIDC, is a startup failure: `config.Validate`
+refuses it rather than picking a winner, because which door is live decides who may
+execute code on this host. The password and OIDC doors may share a daemon, as one door
+(`eitherDoor`) that asks each half to read its own cookie. **There is no branch in the browser
 middleware and there must never be one**: it asks its one door for a verdict, and the
 door reads whichever credential is its own. A nil validator with a special case beside
 it would be a second authorisation path, and the second path is the one nobody reads.
@@ -99,8 +102,9 @@ changes the host.
 
 #### The two routes in front of layer 1
 
-`GET /login` and `POST /login` are the **only** routes this daemon registers ahead of
-layer 1, and they exist so there is a way to obtain the cookie everything else demands.
+`GET /login` and `POST /login`, with the OIDC door's two routes below, are the only
+routes this daemon registers ahead of layer 1, and they exist so there is a way to obtain
+the cookie everything else demands.
 That sentence is worth being nervous about, so what bounds it is written here rather
 than left to the code:
 
@@ -196,6 +200,80 @@ of this mode rather than an oversight, and the cookie is what keeps it to one cr
 per session instead of one per request. An operator choosing this door is told so
 plainly in the README; a proxy terminating TLS in front of the daemon is the fix, and
 recommending it is not the same as pretending the plain case is safe.
+
+### The OIDC door
+
+Sign-in through an OpenID Connect provider the operator names (spec 021). It is off unless
+`oidc_issuer` is set: without it no OIDC route is registered and no provider is called.
+Behind the door nothing differs. The operator is `auth.CallerOperator`, and the action
+gate, page tokens, ownership checks and the API door are unchanged.
+
+**It is for a LAN or the operator's own proxy, never a public hostname with no edge in
+front (FR-022).** A public deployment keeps Cloudflare Access as its door and adds the
+provider as an Access login method. The door counts as one that admits somebody for the
+non-loopback bind rule, as the password door does.
+
+**The sign-in** (FR-009 to FR-013):
+
+- Authorization code flow with PKCE `S256`, a fresh `state` and `nonce` per attempt, and
+  the exact configured redirect URL.
+- The `state`, `nonce` and verifier are bound to the browser by the `crsw_oidc_attempt`
+  cookie: HMAC-signed under `shared_secret` with its own label, `Path=/login/oidc`, 10
+  minutes. A `state` is spent once. The set of spent states holds 1024 and refuses when
+  full rather than forgetting one.
+- Discovery happens on the first sign-in, so a provider that is down cannot stop the daemon
+  or the password beside it. The metadata's `issuer` must equal the configured one byte
+  for byte.
+- The ID token is verified before anything is issued: RS256 only, signature by `kid`
+  against the provider's keys, `iss`, `aud` (and `azp` when there are several audiences),
+  `exp`, `iat`, `nbf`, `nonce`, a non-empty `sub`, and every method in `oidc_required_amr`.
+- Admission is by subject allowlist, or by email allowlist when `email_verified` is `true`.
+- The access token is discarded unread. No refresh token is stored.
+
+**The sign-in cookie** is `crsw_dashboard_oidc`, with the password cookie's attributes
+(FR-014, FR-015). It is stateless and carries an expiry, a digest of issuer and subject,
+and a MAC. It ends at the earliest of `oidc_session_max` (default 12 hours), the token's
+`session_expiry`, and 24 hours. The MAC also covers a digest of the issuer, client ID,
+redirect URL, both allowlists, required methods and session maximum, so changing any of
+those, or `shared_secret`, ends every outstanding sign-in. The client secret and the
+display name are not in that digest.
+
+**Revocation is not immediate (FR-021).** A person switched off or signed out at the
+provider stays signed in here until the cookie ends. There is no back-channel logout.
+What ends every sign-in at once is rotating `shared_secret` or changing one of the
+settings above, and restarting. An operator who wants a shorter window lowers
+`oidc_session_max`.
+
+**Outbound calls** (discovery, keys, token exchange) are https, or http on a loopback IP
+literal. Each has a 5 second timeout and a 64 KiB body cap, and follows no redirect,
+which at the token endpoint would carry the client secret somewhere unchecked. A failed
+discovery is not retried for 60 seconds, and keys are refetched only on an unknown `kid`,
+no faster than that.
+
+**The routes** (FR-017, FR-018, FR-020). `GET /login`, `POST /login/oidc` and
+`GET /login/oidc/callback` stand in front of layer 1 and are registered from the door the
+server built.
+
+- `POST /login/oidc` refuses a cross-site initiator before spending budget. It answers a
+  `200` forwarding page, not a `303`, because the door's `form-action 'self'` blocks a
+  redirect that follows a form submission to another origin. The header is not relaxed.
+  That page is the one body carrying `state`, `nonce` and the challenge.
+- **The callback is the exception to the cross-site rule.** The provider's redirect is a
+  cross-site navigation by nature, so `crossSite` is not asked. The attempt cookie,
+  `state`, PKCE and `nonce` bind it to the browser that started.
+- Both spend the password form's per-source budget before any verification work. A limit
+  that follows from the exception above: a hostile page can make the operator's browser
+  request the callback and spend that budget, which delays sign-in by either door for as
+  long as it keeps doing so. It admits nobody.
+- Every refusal is the uniform 401. The reason is a sentinel recorded server-side, under
+  `login.oidc.start` or `login.oidc.callback`. An allowed callback records which list
+  matched, never the entry or the subject.
+- No code, state, nonce, verifier, token, client secret or provider-supplied text reaches
+  an error, a log, an audit record or a page, apart from the forwarding page above.
+
+**Sign-out** is the password door's `POST /logout`: behind layer 1 and the action gate
+(FR-019). With both doors it clears both cookies. It ends this browser's copy only, and
+not the provider's own session.
 
 The two shapes are not interchangeable. A service token's assertion carries
 `common_name`, an empty `sub`, and **no email** — so "no email" must never read as
@@ -305,7 +383,8 @@ Specific to this daemon:
   only. `config.example` ships with every setting commented out, which is also what
   keeps a copy of it from being a file that holds a secret.
 - **Which keys are secret is one predicate — `config.IsSecret`** — and it is
-  `shared_secret`, `access_allowed_emails` and `dashboard_password`. The allowlist
+  `shared_secret`, `access_allowed_emails`, `dashboard_password`, `oidc_client_secret`,
+  `oidc_allowed_subjects` and `oidc_allowed_emails`. The allowlist
   is not a credential, but it names *who* may reach a daemon that runs unsandboxed
   code on this host. The password is the browser door itself on a daemon with no
   Cloudflare in front of it, which is why the predicate's third caller matters as
@@ -473,8 +552,8 @@ reachable".** That is the whole of what the bind rule now says, and it is a boun
 relaxed rather than deleted:
 
 - A non-loopback address is permitted **only when layer 1 admits somebody** — an
-  Access door or a dashboard password. A daemon whose dashboard admits nobody
-  (`closedDoor`, which is what a daemon with neither has) refuses to bind off
+  Access door, a dashboard password or an OIDC door. A daemon whose dashboard admits nobody
+  (`closedDoor`, which is what a daemon with none of them has) refuses to bind off
   loopback, and the refusal is a **startup failure**, not a warning.
 - It is checked in the three places the loopback rule was always checked:
   `config.loadListen` on the configured value, `httpapi.assertBindAddress` on the
@@ -739,4 +818,10 @@ same consequences as for Claude: a request that passes auth runs code on this ho
 - [ ] No secret value on any rendered page — swept across every route, not reasoned about
 - [ ] No new dependency without justification, and the root `go.sum` still absent
 - [ ] No `Access-Control-Allow-*` on any route, either door — swept, not assumed
+- [ ] OIDC: routes registered only from a built OIDC door, and never beside Access
+- [ ] OIDC: every ID token and attempt check has a test that fails without it
+- [ ] OIDC: outbound calls still bounded in time and size, and follow no redirect
+- [ ] OIDC: no code, state, nonce, verifier, token, client secret or provider text in an
+      error, log, audit record or page (the forwarding page's URL excepted)
+- [ ] OIDC: a new setting that decides who gets in is in the sign-in cookie's config digest
 - [ ] Browser-door responses all carry the header set above, refusals included

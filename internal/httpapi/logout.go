@@ -20,7 +20,7 @@ package httpapi
 //     Nothing about ending a session needs an exception, and a route that took
 //     one would be a second authorisation path on a door there is exactly one of.
 //   - It exists on exactly the daemons `/login` exists on, asked by the same
-//     predicate (passwordDoorOf). Where Cloudflare Access is the door there is no
+//     predicates (passwordDoorOf, oidcDoorOf). Where Cloudflare Access is the door there is no
 //     cookie of this daemon's to clear — what the browser holds is the edge's own
 //     CF_Authorization, which this daemon does not read and must not pretend to
 //     end — so the route is not registered and the settings page draws no
@@ -59,6 +59,12 @@ const (
 	patternLogout = http.MethodPost + " " + pathLogout
 )
 
+// cookieDoor is a door whose sign-in is a cookie of this daemon's, and so one it
+// can take back.
+type cookieDoor interface {
+	clear(w http.ResponseWriter, r *http.Request)
+}
+
 // logout is POST /logout.
 //
 // Everything that authorises it has already run: handleAction wrapped this
@@ -67,8 +73,8 @@ const (
 // for that identity. What is left is to take the cookie back.
 //
 // It takes the door as an argument rather than reading s.browser, for the reason
-// login does: the concrete *passwordDoor is the thing the route was registered
-// with, so the branch that decides whether this route can work at all is taken
+// login does: the door that issued the cookie is the thing the route was
+// registered with, so the branch that decides whether this route can work at all is taken
 // once at startup where it can be read, instead of per request by a handler that
 // would then have to decide what to do when the assertion fails.
 //
@@ -92,7 +98,7 @@ const (
 // decision to allow and named the identity it verified, so what reaches the trail
 // is login.signout by the operator — which is the whole of what an operator
 // auditing a host wants from this event.
-func (s *Server) logout(door *passwordDoor) http.HandlerFunc {
+func (s *Server) logout(door cookieDoor) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := OperatorFrom(r.Context()); !ok {
 			// Fail closed on the path that should not happen, the way every other
