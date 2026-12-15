@@ -434,3 +434,76 @@ func TestReplayCarriesTheOriginalCreation(t *testing.T) {
 		t.Error("a replayed session must have no usable credential until one is claimed")
 	}
 }
+
+// A session the supervisor recreated lives in a tmux session stamped with the
+// recreation time. Adopting it on that stamp gave it a whole new lifetime at the
+// next restart — on 2026-12-05 a 24h session was reaped 54 minutes late this way,
+// and a host that recreates and restarts often enough never reaps it at all.
+func TestAdoptKeepsTheOriginalDeadlineOfARecreatedSession(t *testing.T) {
+	f := newManagerFixture(t)
+	j := tempJournal(t)
+	f.mgr.SetJournal(j)
+	s := revivableSession(t, f)
+	want := s.AbsoluteDeadline()
+
+	// The shell vanished and was recreated 23 hours into a 24 hour lifetime.
+	recreatedAt := f.now.Add(23 * time.Hour)
+	f.tmux.Vanish(s.TmuxName())
+	f.seedSurvivor(s.ID, recreatedAt)
+
+	restarted(t, &f, j, f.roots(), recreatedAt.Add(time.Minute))
+
+	got := mustAdoptOne(t, f.mgr)
+	if !got.Session.AbsoluteDeadline().Equal(want) {
+		t.Fatalf("Adopt() absolute deadline %s, want %s — a recreation must not restart the lifetime", got.Session.AbsoluteDeadline(), want)
+	}
+}
+
+// The negative: the journal may shorten what is left and never lengthen it. A
+// record naming a later instant than the host does is ignored.
+func TestAdoptIgnoresAJournaledOriginLaterThanTheHosts(t *testing.T) {
+	f := newManagerFixture(t)
+	j := tempJournal(t)
+	id := testID("a")
+	hostCreated := f.now.Add(-23 * time.Hour)
+	f.seedSurvivor(id, hostCreated)
+	if err := j.Append(journalRecord{At: f.now, ID: id, Event: journalCreated, Owner: "operator", Created: f.now}); err != nil {
+		t.Fatalf("Append() = %v", err)
+	}
+	f.mgr.SetJournal(j)
+
+	got := mustAdoptOne(t, f.mgr)
+	if want := hostCreated.Add(AbsoluteLifetime); !got.Session.AbsoluteDeadline().Equal(want) {
+		t.Fatalf("Adopt() absolute deadline %s, want %s — a journal line must not extend a lifetime", got.Session.AbsoluteDeadline(), want)
+	}
+}
+
+// A recreated session already past its original deadline at startup is torn
+// down, not adopted on the recreation's clock.
+func TestAdoptDestroysARecreatedSessionPastItsOriginalDeadline(t *testing.T) {
+	f := newManagerFixture(t)
+	j := tempJournal(t)
+	f.mgr.SetJournal(j)
+	s := revivableSession(t, f)
+
+	recreatedAt := f.now.Add(23 * time.Hour)
+	f.tmux.Vanish(s.TmuxName())
+	f.seedSurvivor(s.ID, recreatedAt)
+
+	restarted(t, &f, j, f.roots(), s.AbsoluteDeadline().Add(time.Minute))
+
+	got, err := f.mgr.Adopt(context.Background())
+	if err != nil {
+		t.Fatalf("Adopt() = %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("Adopt() took back %d session(s), want none — the session is past the deadline it was created with", len(got))
+	}
+	present, err := f.tmux.Has(context.Background(), s.TmuxName())
+	if err != nil {
+		t.Fatalf("Has() = %v", err)
+	}
+	if present {
+		t.Error("the expired session is still on the host")
+	}
+}

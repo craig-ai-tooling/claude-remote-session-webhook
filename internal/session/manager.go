@@ -1948,7 +1948,8 @@ type AdoptedSession struct {
 // the listing on its own offers nothing to resolve that against.
 //
 // The clock is the deliberate part. CreatedAt is tmux's own #{session_created},
-// so an adopted session keeps the absolute deadline it always had; only
+// or the journal's record of the original create when that is earlier
+// (journaledOrigins), so an adopted session keeps the absolute deadline it always had; only
 // LastActivity is reset, because the daemon genuinely does not know when the
 // session was last driven (FR-024). A restart therefore buys nothing.
 //
@@ -2003,6 +2004,14 @@ func (m *Manager) Adopt(ctx context.Context) ([]AdoptedSession, error) {
 	adopted := make([]AdoptedSession, 0, len(infos))
 	var failures []error
 
+	// A journal that cannot be read costs the correction below and nothing else:
+	// every session is still adopted, on the host's clock, and the failure is
+	// reported with the rest.
+	origins, err := m.journaledOrigins()
+	if err != nil {
+		failures = append(failures, fmt.Errorf("read when each session was first created: %w", err))
+	}
+
 	for _, info := range infos {
 		id, ours := adoptableID(info)
 		if !ours {
@@ -2036,7 +2045,7 @@ func (m *Manager) Adopt(ctx context.Context) ([]AdoptedSession, error) {
 			// session left unadopted over it would be an unowned unsandboxed
 			// shell, which is the trade Principle VI never makes.
 			StartCommand: info.StartCommand,
-			CreatedAt:    info.Created,
+			CreatedAt:    earliestOrigin(info.Created, origins[id]),
 			LastActivity: now,
 			State:        StateRunning,
 			Adopted:      true,
@@ -2141,6 +2150,44 @@ func (m *Manager) Adopt(ctx context.Context) ([]AdoptedSession, error) {
 	}
 
 	return adopted, errors.Join(failures...)
+}
+
+// journaledOrigins is when each session the journal knows was first created.
+//
+// tmux's #{session_created} is the origin of a session's deadline only while the
+// tmux session is the one Create made. The supervisor recreates a session whose
+// shell vanished, and the new tmux session is stamped with the recreation time —
+// so a restart after a recreation adopted the session with a whole new lifetime,
+// and a finite session on a host that redeploys often could outlive its deadline
+// without end. The journal carries the original instant on every record it
+// writes for a live session, and that is the one a recreation cannot move.
+//
+// An ended record carries no origin and is skipped. A manager with no journal
+// answers an empty map, and every session keeps the host's reading.
+func (m *Manager) journaledOrigins() (map[string]time.Time, error) {
+	records, _, err := m.journal.Replay()
+	if err != nil {
+		return nil, err
+	}
+	origins := make(map[string]time.Time, len(records))
+	for _, rec := range records {
+		if rec.Event == journalEnded || rec.Created.IsZero() {
+			continue
+		}
+		origins[rec.ID] = rec.Created
+	}
+	return origins, nil
+}
+
+// earliestOrigin is the earlier of the host's reading and the journal's, so the
+// journal can only ever shorten what is left of a lifetime. A journal line that
+// named a later instant than tmux does would otherwise be a file on disk
+// extending a deadline, which is the one thing nothing here may do.
+func earliestOrigin(host, journaled time.Time) time.Time {
+	if !journaled.IsZero() && journaled.Before(host) {
+		return journaled
+	}
+	return host
 }
 
 // adoptableID is the whole of FR-022: which host sessions are ours to take back,
