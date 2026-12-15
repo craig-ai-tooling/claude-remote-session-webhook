@@ -213,8 +213,26 @@ broken; it is closed. Opening it is what the rest of your path does.
 It enables nothing and starts nothing. What would be enabled at boot is a daemon
 that spawns shells with the permission prompt turned off, and whether to run one —
 on which machine, admitting whom — is not a decision to take from inside a pipe.
-So the rest is yours, and it is the same three lines on both paths — only the
-first line's answer differs:
+So the rest is yours, and it is one command you type at a terminal:
+
+```bash
+crswd setup
+```
+
+It reports the door the dashboard has, asks which one to give it — the dashboard
+password or Cloudflare Access — and collects that door's values, reading a
+passphrase without echo. It checks the result the way the daemon does at startup,
+shows which keys it will set, and writes only when you say so, keeping the file it
+replaced as `config.bak`. Then it offers to enable lingering and to enable and
+start the service, confirms the service stayed up, and prints the address to open.
+Every step is a question; answer no and that step is skipped. Run it again
+whenever: on a configured host it changes nothing you do not ask it to.
+
+It does not set up a Cloudflare Tunnel or an Access application, and it leaves an
+OpenID Connect door alone — those are configured as their own sections describe.
+
+**By hand instead**, it is the same three lines on both paths — only the first
+line's answer differs:
 
 ```bash
 $EDITOR ~/.config/crswd/config          # dashboard_password, or access_enabled + the access_* keys

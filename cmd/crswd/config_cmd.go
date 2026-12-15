@@ -23,6 +23,7 @@ import (
 )
 
 const configUsage = `usage: crswd                          start the daemon
+       crswd setup                    choose the dashboard's door, then enable and start the service
        crswd config check [path]      report on a configuration file without starting
        crswd config migrate [path]    rewrite one into the current schema, keeping a backup
        crswd unit check               report whether this host's systemd unit can be adopted

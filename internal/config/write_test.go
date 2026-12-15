@@ -293,3 +293,24 @@ func TestBothMigrationsAreThisOne(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsetRemovesOnlyTheAssignment(t *testing.T) {
+	t.Parallel()
+
+	const file = "# dashboard_password = a note the operator wrote\nversion = 2\n  dashboard_password = correct horse battery\nlisten = 127.0.0.1:8765\n"
+	tests := []struct {
+		name, key, want string
+	}{
+		{"a set key loses its line and nothing else", "dashboard_password", "# dashboard_password = a note the operator wrote\nversion = 2\nlisten = 127.0.0.1:8765\n"},
+		{"an absent key changes nothing", "access_aud", file},
+		{"a key that is only a prefix of another is not that key", "dashboard", file},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := string(config.Unset([]byte(file), tt.key)); got != tt.want {
+				t.Errorf("Unset(%q) =\n%q\nwant\n%q", tt.key, got, tt.want)
+			}
+		})
+	}
+}

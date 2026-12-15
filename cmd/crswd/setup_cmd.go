@@ -1,0 +1,664 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"os/user"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/nctiggy/claude-remote-session-webhook/internal/config"
+)
+
+// setupCommand is the argument main dispatches on, spelled once.
+const setupCommand = "setup"
+
+const setupUsage = "usage: crswd setup    choose the dashboard's door, then enable and start the service\n"
+
+// serviceName is the systemd user unit the installer writes.
+const serviceName = "crswd"
+
+// defaultPasswordListen is the address README path 2 documents for the password
+// door. It is offered, never assumed: the operator presses enter on it after
+// reading what a password on a network costs.
+const defaultPasswordListen = "0.0.0.0:8765"
+
+// journalCommandLine is where a daemon that did not come up has already said
+// why. Every configuration bound is a startup failure with its reason there.
+const journalCommandLine = "journalctl --user -u crswd -e"
+
+// errInputEnded is standard input closing under a prompt. It is a refusal and
+// never a default: a command that read end-of-file as "yes" would enable a
+// daemon that spawns unsandboxed shells on behalf of nobody.
+var errInputEnded = errors.New("the input ended before the question was answered; nothing further was done")
+
+// door is which browser door a configuration file names.
+type door int
+
+const (
+	doorNone door = iota
+	doorPassword
+	doorAccess
+	doorOIDC
+	doorSeveral
+)
+
+func (d door) String() string {
+	switch d {
+	case doorPassword:
+		return "the dashboard password"
+	case doorAccess:
+		return "Cloudflare Access"
+	case doorOIDC:
+		return "OpenID Connect"
+	case doorSeveral:
+		return "more than one door"
+	default:
+		return "none"
+	}
+}
+
+// accessKeys are the Access door's own settings, in the order they are asked
+// for and removed in. access_enabled is first because it is the switch.
+func accessKeys() []string {
+	return []string{
+		config.KeyForVar(config.EnvAccessEnabled),
+		config.KeyForVar(config.EnvAccessTeamDomain),
+		config.KeyForVar(config.EnvAccessAUD),
+		config.KeyForVar(config.EnvAccessAllowedEmails),
+	}
+}
+
+// setup is one run of `crswd setup`, with everything it touches outside its own
+// arithmetic held as a field.
+//
+// The fields are the seams. A command whose whole job is to ask a person
+// questions, switch their terminal's echo off, and start a service cannot be
+// tested through the real versions of any of those, and a test that skipped
+// them would cover the prompts and none of the decisions.
+type setup struct {
+	in          *bufio.Reader
+	out, errOut io.Writer
+	path        string
+
+	// run executes one external program with a fixed argument list and returns
+	// its standard output. Nothing an operator typed is ever an argument.
+	run func(name string, args ...string) (string, error)
+
+	isTerminal func() bool
+	getenv     func(string) string
+	username   func() (string, error)
+	lanAddress func() string
+	sleep      func(time.Duration)
+}
+
+// runSetupCommand answers `crswd setup` and returns the process's exit code.
+func runSetupCommand(out, errOut io.Writer, args []string) int {
+	mode, err := executionMode()
+	if err != nil {
+		say(errOut, "crswd: %v\n", err)
+		return 1
+	}
+	if mode.Kubernetes() {
+		say(errOut, "crswd: `setup` is disabled in kubernetes mode: the door, the listener and the service are the chart's values there\n")
+		return 1
+	}
+	if len(args) > 1 {
+		say(errOut, "crswd: setup takes no arguments\n%s", setupUsage)
+		return 2
+	}
+
+	path := config.DefaultPath(os.Getenv)
+	if path == "" {
+		say(errOut, "crswd: there is no default configuration file on this host: neither CRSW_CONFIG_FILE, XDG_CONFIG_HOME nor HOME names one\n")
+		return 1
+	}
+
+	s := &setup{
+		in:         bufio.NewReader(os.Stdin),
+		out:        out,
+		errOut:     errOut,
+		path:       path,
+		run:        runProgram,
+		isTerminal: stdinIsTerminal,
+		getenv:     os.Getenv,
+		username:   currentUsername,
+		lanAddress: firstLANAddress,
+		sleep:      time.Sleep,
+	}
+
+	// An interrupt while a passphrase is being typed would leave the terminal
+	// with echo off, which reads as a broken shell. Echo is put back before the
+	// process goes.
+	interrupted := make(chan os.Signal, 1)
+	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-interrupted
+		_, _ = runProgram("stty", "echo") //nolint:errcheck // leaving anyway; there is nobody to report a failed restore to.
+		os.Exit(130)
+	}()
+
+	if err := s.do(); err != nil {
+		say(errOut, "crswd: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// do is the whole command: the door, then lingering, then the service.
+func (s *setup) do() error {
+	if !s.isTerminal() {
+		return errors.New("setup asks questions and needs a terminal; standard input is not one, so nothing was changed")
+	}
+
+	current, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("there is no configuration file at %s; run the installer first, which writes one with a shared secret and the directory sessions may run in", s.path)
+	}
+	if err != nil {
+		return fmt.Errorf("read the configuration file: %w", err)
+	}
+	file, err := config.ParseFile(s.path, current, io.Discard)
+	if err != nil {
+		return err
+	}
+
+	wrote, chosen, err := s.chooseDoor(current, doorOf(file))
+	if err != nil {
+		return err
+	}
+	if err := s.offerLinger(); err != nil {
+		return err
+	}
+	if err := s.offerService(wrote); err != nil {
+		return err
+	}
+	return s.sayWhereToGo(chosen)
+}
+
+// doorOf reads which door a parsed file names, from the keys the daemon's own
+// door selection reads.
+func doorOf(file *config.File) door {
+	var found []door
+	if _, ok := file.Lookup(config.EnvDashboardPassword); ok {
+		found = append(found, doorPassword)
+	}
+	_, enabled := file.Lookup(config.EnvAccessEnabled)
+	_, domain := file.Lookup(config.EnvAccessTeamDomain)
+	if enabled || domain {
+		found = append(found, doorAccess)
+	}
+	if _, ok := file.Lookup(config.EnvOIDCIssuer); ok {
+		found = append(found, doorOIDC)
+	}
+	switch len(found) {
+	case 0:
+		return doorNone
+	case 1:
+		return found[0]
+	default:
+		return doorSeveral
+	}
+}
+
+// chooseDoor reports the door the file has, and writes a new one if asked. It
+// returns whether the file was written and which door it now names.
+func (s *setup) chooseDoor(current []byte, existing door) (bool, door, error) {
+	switch existing {
+	case doorNone:
+		sayln(s.out, "This configuration gives the dashboard no door, so it admits nobody.")
+	case doorOIDC, doorSeveral:
+		// Neither is replaced here. An OpenID Connect door carries a client
+		// secret and a redirect agreed with a provider, which this command does
+		// not collect; and a file naming two doors needs a person to decide which
+		// one was meant, since removing either is removing a credential.
+		say(s.out, "The dashboard's door is %s, set in %s. Setup leaves that as it is; edit the file to change it.\n", existing, s.path)
+		return false, existing, nil
+	default:
+		say(s.out, "The dashboard's door is %s.\n", existing)
+		replace, err := s.confirm("Replace it?", false)
+		if err != nil {
+			return false, existing, err
+		}
+		if !replace {
+			return false, existing, nil
+		}
+	}
+
+	for {
+		sayln(s.out, "")
+		sayln(s.out, "  1  dashboard password   for a host on a network you control")
+		sayln(s.out, "  2  Cloudflare Access    for a host reached through a Cloudflare Tunnel")
+		answer, err := s.ask("Which door? [1/2]: ")
+		if err != nil {
+			return false, existing, err
+		}
+
+		var chosen door
+		var candidate []byte
+		switch answer {
+		case "1":
+			chosen = doorPassword
+			candidate, err = s.passwordDoor(current)
+		case "2":
+			chosen = doorAccess
+			candidate, err = s.accessDoor(current)
+		default:
+			sayln(s.out, "Answer 1 or 2.")
+			continue
+		}
+		if err != nil {
+			return false, existing, err
+		}
+
+		if err := config.Validate(candidate, s.getenv); err != nil {
+			// The daemon's own refusal, which names a setting and never a value.
+			say(s.out, "The daemon would not start on that: %v\nNothing was written. Try again.\n", err)
+			continue
+		}
+
+		wrote, err := s.write(current, candidate, existing, chosen)
+		return wrote, doorAfter(wrote, existing, chosen), err
+	}
+}
+
+func doorAfter(wrote bool, existing, chosen door) door {
+	if wrote {
+		return chosen
+	}
+	return existing
+}
+
+// passwordDoor collects the password door's two values and returns the file
+// with them set and the Access door's keys gone.
+func (s *setup) passwordDoor(current []byte) ([]byte, error) {
+	sayln(s.out, "")
+	sayln(s.out, "Without TLS in front of the daemon, the passphrase crosses the network in clear,")
+	sayln(s.out, "and anyone who can watch that network gets an unsandboxed shell on this host.")
+	sayln(s.out, "Use this only on a network you control, or put a reverse proxy with a certificate in front.")
+
+	passphrase, err := s.newPassphrase()
+	if err != nil {
+		return nil, err
+	}
+	listen, err := s.askDefault("Listen address", defaultPasswordListen)
+	if err != nil {
+		return nil, err
+	}
+
+	candidate := current
+	for _, key := range accessKeys() {
+		candidate = config.Unset(candidate, key)
+	}
+	candidate = config.Set(candidate, config.KeyForVar(config.EnvDashboardPassword), passphrase)
+	candidate = config.Set(candidate, config.KeyForVar(config.EnvListen), listen)
+	return candidate, nil
+}
+
+// newPassphrase reads a passphrase twice without echo, and asks again until the
+// two agree and the daemon would accept them.
+func (s *setup) newPassphrase() (string, error) {
+	for {
+		first, err := s.secret("Passphrase (at least 16 characters): ")
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case len(first) < config.MinDashboardPasswordLen:
+			say(s.out, "That is shorter than %d characters. Try again.\n", config.MinDashboardPasswordLen)
+			continue
+		case first != strings.TrimSpace(first):
+			// The file's grammar trims a value's ends, so the daemon would
+			// compare against something other than what was typed.
+			sayln(s.out, "A passphrase cannot begin or end with a space. Try again.")
+			continue
+		}
+		second, err := s.secret("Again: ")
+		if err != nil {
+			return "", err
+		}
+		if first != second {
+			sayln(s.out, "Those two did not match. Try again.")
+			continue
+		}
+		return first, nil
+	}
+}
+
+// accessDoor collects the Access door's three values and returns the file with
+// them set, Access enabled, and the password gone. The listen address is left
+// alone: Access is reached through a tunnel to loopback, and an operator who
+// moved the listener did so on purpose.
+func (s *setup) accessDoor(current []byte) ([]byte, error) {
+	sayln(s.out, "")
+	sayln(s.out, "The tunnel and the Access application are set up at Cloudflare; this records what the daemon checks.")
+
+	keys := accessKeys()
+	prompts := []string{
+		"Team domain (https://<team>.cloudflareaccess.com): ",
+		"Application audience (AUD) tag: ",
+		"Allowed emails (comma separated): ",
+	}
+
+	candidate := config.Unset(current, config.KeyForVar(config.EnvDashboardPassword))
+	candidate = config.Set(candidate, keys[0], "true")
+	for i, prompt := range prompts {
+		value, err := s.askRequired(prompt)
+		if err != nil {
+			return nil, err
+		}
+		candidate = config.Set(candidate, keys[i+1], value)
+	}
+	return candidate, nil
+}
+
+// write shows what is about to change, by key and never by value, and replaces
+// the file once the operator agrees. The file it replaces is kept as the backup
+// the daemon already falls back to.
+func (s *setup) write(current, candidate []byte, existing, chosen door) (bool, error) {
+	sayln(s.out, "")
+	say(s.out, "This sets the door to %s in %s:\n", chosen, s.path)
+	for _, key := range changedKeys(chosen) {
+		say(s.out, "  set     %s\n", key)
+	}
+	if existing != doorNone && existing != chosen {
+		for _, key := range removedKeys(chosen) {
+			say(s.out, "  remove  %s\n", key)
+		}
+	}
+	agreed, err := s.confirm("Write it?", false)
+	if err != nil {
+		return false, err
+	}
+	if !agreed {
+		sayln(s.out, "Nothing was written.")
+		return false, nil
+	}
+
+	backup := config.BackupPath(s.path)
+	if err := config.WriteFile(backup, current, 0o600); err != nil {
+		return false, fmt.Errorf("keep a copy of the configuration before changing it: %w", err)
+	}
+	if err := config.WriteFile(s.path, candidate, 0o600); err != nil {
+		return false, err
+	}
+	say(s.out, "Wrote %s. The file it replaced is %s.\n", s.path, backup)
+	return true, nil
+}
+
+func changedKeys(chosen door) []string {
+	if chosen == doorPassword {
+		return []string{config.KeyForVar(config.EnvDashboardPassword), config.KeyForVar(config.EnvListen)}
+	}
+	return accessKeys()
+}
+
+func removedKeys(chosen door) []string {
+	if chosen == doorPassword {
+		return accessKeys()
+	}
+	return []string{config.KeyForVar(config.EnvDashboardPassword)}
+}
+
+// offerLinger enables lingering if the operator wants it. Without it a
+// `systemctl --user` unit stops when the session that enabled it ends, and the
+// symptom arrives minutes later looking nothing like its cause.
+func (s *setup) offerLinger() error {
+	name, err := s.username()
+	if err != nil {
+		return fmt.Errorf("work out which user this is: %w", err)
+	}
+
+	sayln(s.out, "")
+	// An unreadable answer is treated as "not enabled": asking a question whose
+	// answer was already yes costs a keypress, and skipping it costs the service.
+	if state, err := s.run("loginctl", "show-user", name, "--property=Linger", "--value"); err == nil && strings.TrimSpace(state) == "yes" {
+		sayln(s.out, "Lingering is already enabled, so the service keeps running after you log out.")
+		return nil
+	}
+
+	sayln(s.out, "Lingering is off: the service would stop when you log out.")
+	enable, err := s.confirm("Keep crswd running after you log out (loginctl enable-linger)?", true)
+	if err != nil {
+		return err
+	}
+	if !enable {
+		return nil
+	}
+	if _, err := s.run("loginctl", "enable-linger", name); err != nil {
+		return fmt.Errorf("loginctl enable-linger failed: %w", err)
+	}
+	sayln(s.out, "Lingering enabled.")
+	return nil
+}
+
+// offerService starts the service, or restarts it when it is already running on
+// a configuration that has just changed, and checks that it came up.
+func (s *setup) offerService(configChanged bool) error {
+	sayln(s.out, "")
+	running := s.serviceActive()
+
+	var question string
+	var argv []string
+	switch {
+	case running && !configChanged:
+		sayln(s.out, "crswd is running.")
+		return nil
+	case running:
+		question = "crswd is running on the previous configuration. Restart it to apply the change?"
+		argv = []string{"--user", "restart", serviceName}
+	default:
+		question = "Enable and start crswd now?"
+		argv = []string{"--user", "enable", "--now", serviceName}
+	}
+
+	agreed, err := s.confirm(question, true)
+	if err != nil {
+		return err
+	}
+	if !agreed {
+		say(s.out, "Left as it is. When you are ready: systemctl %s\n", strings.Join(argv, " "))
+		return nil
+	}
+	if _, err := s.run("systemctl", argv...); err != nil {
+		return fmt.Errorf("systemctl %s failed: %w; the daemon's own reason is in `%s`", strings.Join(argv, " "), err, journalCommandLine)
+	}
+
+	// A unit that fails its configuration exits within a moment of starting, so
+	// "active" straight after the command returns proves little. It has to still
+	// be active a few seconds on.
+	for range 5 {
+		s.sleep(time.Second)
+		if !s.serviceActive() {
+			return fmt.Errorf("crswd started and did not stay up; it has said why in `%s`", journalCommandLine)
+		}
+	}
+	sayln(s.out, "crswd is running.")
+	return nil
+}
+
+func (s *setup) serviceActive() bool {
+	_, err := s.run("systemctl", "--user", "is-active", "--quiet", serviceName)
+	return err == nil
+}
+
+// sayWhereToGo ends the run with the address to open.
+func (s *setup) sayWhereToGo(d door) error {
+	sayln(s.out, "")
+	switch d {
+	case doorPassword:
+		current, err := os.ReadFile(s.path)
+		if err != nil {
+			return fmt.Errorf("read the configuration file: %w", err)
+		}
+		file, err := config.ParseFile(s.path, current, io.Discard)
+		if err != nil {
+			return err
+		}
+		listen, _ := file.Lookup(config.EnvListen)
+		say(s.out, "Sign in at http://%s/login\n", s.browsable(listen))
+	case doorAccess:
+		sayln(s.out, "Open the hostname your Cloudflare Tunnel routes to this daemon. Access decides who reaches it.")
+	case doorNone:
+		sayln(s.out, "The dashboard still has no door. Run `crswd setup` again to give it one.")
+	default:
+	}
+	return nil
+}
+
+// browsable turns a listen address into one a browser can be pointed at: an
+// unspecified host is replaced by this machine's own address on the network.
+func (s *setup) browsable(listen string) string {
+	if listen == "" {
+		listen = "127.0.0.1:8765"
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = s.lanAddress()
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// ask prints a prompt and reads one line.
+func (s *setup) ask(prompt string) (string, error) {
+	say(s.out, "%s", prompt)
+	line, err := s.in.ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
+		if errors.Is(err, io.EOF) {
+			return "", errInputEnded
+		}
+		return "", fmt.Errorf("read the answer: %w", err)
+	}
+	return strings.TrimSpace(line), nil
+}
+
+func (s *setup) askDefault(prompt, def string) (string, error) {
+	answer, err := s.ask(fmt.Sprintf("%s [%s]: ", prompt, def))
+	if err != nil {
+		return "", err
+	}
+	if answer == "" {
+		return def, nil
+	}
+	return answer, nil
+}
+
+func (s *setup) askRequired(prompt string) (string, error) {
+	for {
+		answer, err := s.ask(prompt)
+		if err != nil {
+			return "", err
+		}
+		if answer != "" {
+			return answer, nil
+		}
+		sayln(s.out, "That one is needed.")
+	}
+}
+
+// confirm asks a yes-or-no question. Enter takes the default, which is "no" for
+// anything that writes a credential or replaces one.
+func (s *setup) confirm(question string, def bool) (bool, error) {
+	hint := "[y/N]"
+	if def {
+		hint = "[Y/n]"
+	}
+	for {
+		answer, err := s.ask(fmt.Sprintf("%s %s: ", question, hint))
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(answer) {
+		case "":
+			return def, nil
+		case "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		default:
+			sayln(s.out, "Answer y or n.")
+		}
+	}
+}
+
+// secret reads one line with the terminal's echo off.
+//
+// A terminal that cannot be switched is a refusal: reading a passphrase with
+// echo on puts it on the screen and in the scrollback, which is the thing the
+// settings page spent a milestone never doing.
+func (s *setup) secret(prompt string) (string, error) {
+	if _, err := s.run("stty", "-echo"); err != nil {
+		return "", fmt.Errorf("could not switch the terminal's echo off, so no passphrase was read: %w", err)
+	}
+	defer func() {
+		_, _ = s.run("stty", "echo") //nolint:errcheck // the read is over either way; a failed restore is the operator's `stty echo` to type.
+		sayln(s.out, "")
+	}()
+
+	say(s.out, "%s", prompt)
+	line, err := s.in.ReadString('\n')
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return "", errInputEnded
+		}
+		return "", fmt.Errorf("read the passphrase: %w", err)
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// runProgram runs one program with the terminal attached, which is what lets
+// stty reach it, and returns what the program printed.
+func runProgram(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...) //nolint:gosec,noctx // G204: every caller passes literals and this process's own user name; an interactive command with no deadline to carry.
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+// stdinIsTerminal reports whether a person can be typing into this process.
+//
+// A character device is necessary and not sufficient: /dev/null is one, and it
+// is what CI and a detached run hand a command. `stty -g` only succeeds against
+// a real terminal, and it is the program the passphrase prompt depends on
+// anyway, so a host where it is missing is refused here rather than half way.
+func stdinIsTerminal() bool {
+	info, err := os.Stdin.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	_, err = runProgram("stty", "-g")
+	return err == nil
+}
+
+func currentUsername() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return u.Username, nil
+}
+
+// firstLANAddress is this machine's first non-loopback IPv4 address, or a
+// placeholder the operator fills in. It asks the kernel for its interfaces and
+// sends nothing.
+func firstLANAddress() string {
+	addrs, err := net.InterfaceAddrs()
+	if err == nil {
+		for _, addr := range addrs {
+			if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
+				return ipnet.IP.String()
+			}
+		}
+	}
+	return "<this host's address>"
+}

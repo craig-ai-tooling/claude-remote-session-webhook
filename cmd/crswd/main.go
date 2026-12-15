@@ -82,8 +82,8 @@ func main() {
 	if args := flag.Args(); len(args) > 0 {
 		// keygen is dispatched here rather than under `config`, because it is
 		// not about a configuration file and must not grow the ability to write
-		// one: the only code in this repository that writes a config file is in
-		// config_cmd.go, and a key printer reached through that door is a key
+		// one: the only commands in this repository that write a config file are in
+		// config_cmd.go and setup_cmd.go, and a key printer reached through that door is a key
 		// printer one refactor away from an --output flag.
 		if args[0] == keygenCommand {
 			os.Exit(runKeygen(os.Stdout, os.Stderr, args[1:]))
@@ -94,6 +94,12 @@ func main() {
 		// configuration command is one an operator could arrive at by a typo.
 		if args[0] == unitCommand {
 			os.Exit(runUnitCommand(os.Stdout, os.Stderr, args))
+		}
+		// `setup` is dispatched here for the same reason: it is the one command
+		// that asks questions and starts a service, and it is reached by typing
+		// its own name and by nothing else.
+		if args[0] == setupCommand {
+			os.Exit(runSetupCommand(os.Stdout, os.Stderr, args))
 		}
 		os.Exit(runConfigCommand(os.Stdout, os.Stderr, args))
 	}
