@@ -14,6 +14,23 @@ a `*.example.com` hostname, or a **dashboard password** when it is on a network
 you control and there is no Cloudflare in front of it. Which one you want, and
 what each costs you, is [The two doors](#the-two-doors).
 
+## Quick start
+
+Needs Linux with a systemd user session, `tmux`, and `claude` installed.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/craig-ai-tooling/claude-remote-session-webhook/main/install.sh | bash
+crswd setup
+```
+
+`crswd setup` asks which door you want, writes the configuration, offers to enable
+linger, enables and starts the service, and prints the dashboard URL. Open that
+address.
+
+Anything that passes authentication runs unsandboxed code on this host, so read
+[The security posture, stated plainly](#the-security-posture-stated-plainly)
+before you expose it. [Install](#install) has the detail for each path.
+
 ## What it does
 
 - See every session in flight, with live pane output
