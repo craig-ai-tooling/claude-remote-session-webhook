@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"os/user"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/nctiggy/claude-remote-session-webhook/internal/config"
+	"github.com/nctiggy/claude-remote-session-webhook/internal/tmuxctl"
 )
 
 // setupCommand is the argument main dispatches on, spelled once.
@@ -160,7 +162,7 @@ func (s *setup) do() error {
 
 	current, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("there is no configuration file at %s; run the installer first, which writes one with a shared secret and the directory sessions may run in", s.path)
+		return fmt.Errorf("there is no configuration file at %s; run the installer first, which writes one with a shared secret and the directory sessions may run in, or name the file the daemon reads with CRSW_CONFIG_FILE", s.path)
 	}
 	if err != nil {
 		return fmt.Errorf("read the configuration file: %w", err)
@@ -187,15 +189,19 @@ func (s *setup) do() error {
 // door selection reads.
 func doorOf(file *config.File) door {
 	var found []door
-	if _, ok := file.Lookup(config.EnvDashboardPassword); ok {
+	if v, _ := file.Lookup(config.EnvDashboardPassword); v != "" {
 		found = append(found, doorPassword)
 	}
-	_, enabled := file.Lookup(config.EnvAccessEnabled)
-	_, domain := file.Lookup(config.EnvAccessTeamDomain)
-	if enabled || domain {
+	// The daemon's own reading (validateDoors): Access is configured when it is
+	// switched on or a team domain is named. `access_enabled = false` beside a
+	// password is one door, and counting it as two would refuse to replace a
+	// password the daemon is happily serving. A value that is not a boolean is
+	// counted, since the daemon refuses to start on it either way.
+	domain, _ := file.Lookup(config.EnvAccessTeamDomain)
+	if enabled, _ := file.Lookup(config.EnvAccessEnabled); accessSwitchedOn(enabled) || domain != "" {
 		found = append(found, doorAccess)
 	}
-	if _, ok := file.Lookup(config.EnvOIDCIssuer); ok {
+	if v, _ := file.Lookup(config.EnvOIDCIssuer); v != "" {
 		found = append(found, doorOIDC)
 	}
 	switch len(found) {
@@ -206,6 +212,14 @@ func doorOf(file *config.File) door {
 	default:
 		return doorSeveral
 	}
+}
+
+func accessSwitchedOn(value string) bool {
+	if value == "" {
+		return false
+	}
+	on, err := strconv.ParseBool(value)
+	return err != nil || on
 }
 
 // chooseDoor reports the door the file has, and writes a new one if asked. It
@@ -288,18 +302,96 @@ func (s *setup) passwordDoor(current []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	listen, err := s.askDefault("Listen address", defaultPasswordListen)
-	if err != nil {
-		return nil, err
-	}
-
 	candidate := current
 	for _, key := range accessKeys() {
 		candidate = config.Unset(candidate, key)
 	}
 	candidate = config.Set(candidate, config.KeyForVar(config.EnvDashboardPassword), passphrase)
-	candidate = config.Set(candidate, config.KeyForVar(config.EnvListen), listen)
-	return candidate, nil
+
+	// The environment beats the file, so a unit that pins the listener makes a
+	// `listen` written here a line that means nothing. It is said and left.
+	if pinned := s.unitListen(); pinned != "" {
+		say(s.out, "The service unit sets %s=%s, which overrides the file, so the listen address is left to it.\n", config.EnvListen, pinned)
+		return candidate, nil
+	}
+
+	listen, err := s.newListen(current)
+	if err != nil {
+		return nil, err
+	}
+	return config.Set(candidate, config.KeyForVar(config.EnvListen), listen), nil
+}
+
+// newListen asks where the daemon should listen, and stops an operator moving
+// the listener out from under sessions that are running.
+//
+// A daemon's tmux server and its session journal are both named after the
+// address it listens on. One restarted on a new address therefore starts on an
+// empty server: the sessions on the old one keep running, appear on no
+// dashboard, and are reaped by nothing. Those are unsandboxed shells with no
+// owner, the state Principle VI ranks above every inconvenience.
+func (s *setup) newListen(current []byte) (string, error) {
+	now := config.DefaultListen
+	if file, err := config.ParseFile(s.path, current, io.Discard); err == nil {
+		if v, _ := file.Lookup(config.EnvListen); v != "" {
+			now = v
+		}
+	}
+	offered := defaultPasswordListen
+	if now != config.DefaultListen {
+		offered = now
+	}
+
+	listen, err := s.askDefault("Listen address", offered)
+	if err != nil {
+		return "", err
+	}
+	if tmuxctl.SocketFor(listen) == tmuxctl.SocketFor(now) {
+		return listen, nil
+	}
+	live := s.sessionsOn(now)
+	if live == 0 {
+		return listen, nil
+	}
+
+	say(s.out, "%d session(s) are running under the current address, %s.\n", live, now)
+	sayln(s.out, "A daemon moved to a new address starts on a new tmux server: it would not list them,")
+	sayln(s.out, "could not destroy them, and would never reap them. Destroy them from the dashboard first,")
+	say(s.out, "or end them all with: tmux -L %s kill-server\n", tmuxctl.SocketFor(now))
+	keep, err := s.confirm(fmt.Sprintf("Keep listening on %s for now?", now), true)
+	if err != nil {
+		return "", err
+	}
+	if keep {
+		return now, nil
+	}
+	return listen, nil
+}
+
+// sessionsOn counts the tmux sessions on the server a daemon listening on
+// listen owns. No server is no sessions.
+func (s *setup) sessionsOn(listen string) int {
+	out, err := s.run("tmux", "-L", tmuxctl.SocketFor(listen), "list-sessions", "-F", "#{session_name}")
+	if err != nil {
+		return 0
+	}
+	return len(strings.Fields(out))
+}
+
+// unitListen is the listen address the service unit pins through its own
+// environment, or "" when it pins none. An EnvironmentFile is not seen here;
+// the check after a start is what catches a daemon that came up elsewhere.
+func (s *setup) unitListen() string {
+	out, err := s.run("systemctl", "--user", "show", serviceName, "--property=Environment", "--value")
+	if err != nil {
+		return ""
+	}
+	for _, assignment := range strings.Fields(out) {
+		if value, ok := strings.CutPrefix(assignment, config.EnvListen+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 // newPassphrase reads a passphrase twice without echo, and asks again until the
@@ -445,25 +537,30 @@ func (s *setup) offerService(configChanged bool) error {
 	sayln(s.out, "")
 	running := s.serviceActive()
 
-	var question string
-	var argv []string
+	// The default answer follows what is known. A change made in this run needs
+	// a restart to mean anything. With none made, the daemon may still be on a
+	// configuration an earlier run wrote and whose restart was declined, which
+	// this command cannot tell from here, so it asks and defaults to leaving a
+	// running daemon alone.
+	question, def := "Enable and start crswd now?", true
+	argv := []string{"--user", "enable", "--now", serviceName}
 	switch {
-	case running && !configChanged:
-		sayln(s.out, "crswd is running.")
-		return nil
-	case running:
+	case running && configChanged:
 		question = "crswd is running on the previous configuration. Restart it to apply the change?"
 		argv = []string{"--user", "restart", serviceName}
-	default:
-		question = "Enable and start crswd now?"
-		argv = []string{"--user", "enable", "--now", serviceName}
+	case running:
+		question, def = "crswd is running. Restart it, to apply a configuration changed earlier?", false
+		argv = []string{"--user", "restart", serviceName}
 	}
 
-	agreed, err := s.confirm(question, true)
+	agreed, err := s.confirm(question, def)
 	if err != nil {
 		return err
 	}
 	if !agreed {
+		if running && !configChanged {
+			return nil
+		}
 		say(s.out, "Left as it is. When you are ready: systemctl %s\n", strings.Join(argv, " "))
 		return nil
 	}
@@ -503,6 +600,9 @@ func (s *setup) sayWhereToGo(d door) error {
 			return err
 		}
 		listen, _ := file.Lookup(config.EnvListen)
+		if pinned := s.unitListen(); pinned != "" {
+			listen = pinned
+		}
 		say(s.out, "Sign in at http://%s/login\n", s.browsable(listen))
 	case doorAccess:
 		sayln(s.out, "Open the hostname your Cloudflare Tunnel routes to this daemon. Access decides who reaches it.")
@@ -517,7 +617,7 @@ func (s *setup) sayWhereToGo(d door) error {
 // unspecified host is replaced by this machine's own address on the network.
 func (s *setup) browsable(listen string) string {
 	if listen == "" {
-		listen = "127.0.0.1:8765"
+		listen = config.DefaultListen
 	}
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {

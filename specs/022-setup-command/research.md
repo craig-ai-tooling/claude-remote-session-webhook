@@ -68,3 +68,21 @@
   `internal/config/docs_test.go` before editing `install.sh` and `README.md`, and update what they pin.
 - **Rationale**: those tests hold the docs to the code. An edit that breaks one is a docs change the tests must
   learn in the same PR.
+
+## R9. Moving the listener under live sessions (found in review)
+
+- **Decision**: before writing a `listen` whose `tmuxctl.SocketFor` differs from the current one, count sessions on
+  the current server with `tmux -L <socket> list-sessions`. With any running, say so, print the command that ends
+  them, and default to keeping the current address.
+- **Rationale**: the tmux server and the session journal are both named after the listen address. A daemon restarted
+  on a new address sees none of the old sessions, so they become unsandboxed shells nothing lists or reaps
+  (Principle VI).
+- **Alternatives considered**: refusing the move outright (an operator with sessions they mean to abandon has no
+  way through); migrating sessions between servers (a feature of its own).
+
+## R10. A listener pinned by the unit (found in review)
+
+- **Decision**: read `systemctl --user show crswd --property=Environment --value`. When it carries `CRSW_LISTEN`,
+  write no `listen`, say why, and print that address at the end.
+- **Rationale**: the environment beats the file, so a `listen` written under a pinned unit means nothing and the
+  printed address would be wrong. An `EnvironmentFile` is not visible this way; the check after start still applies.

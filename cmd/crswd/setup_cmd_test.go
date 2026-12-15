@@ -31,6 +31,10 @@ type setupFixture struct {
 	linger string
 	// active is what `is-active` answers, in order; the last answer repeats.
 	active []bool
+	// sessions is what tmux lists on the daemon's server, one name a line.
+	sessions string
+	// unitEnv is the Environment property systemd reports for the unit.
+	unitEnv string
 }
 
 func newSetupFixture(t *testing.T, extra, typed string) *setupFixture {
@@ -64,6 +68,13 @@ func newSetupFixture(t *testing.T, extra, typed string) *setupFixture {
 			switch {
 			case name == "loginctl" && args[0] == "show-user":
 				return f.linger + "\n", nil
+			case name == "tmux":
+				if f.sessions == "" {
+					return "", errors.New("no server running")
+				}
+				return f.sessions, nil
+			case name == "systemctl" && args[1] == "show":
+				return f.unitEnv + "\n", nil
 			case name == "systemctl" && args[1] == "is-active":
 				answer := f.active[0]
 				if len(f.active) > 1 {
@@ -421,17 +432,99 @@ func TestSetupOnARunningHost(t *testing.T) {
 
 	t.Run("leaves it alone with no change", func(t *testing.T) {
 		t.Parallel()
-		f := newSetupFixture(t, "dashboard_password = "+testPassphrase+"\n", "n\n")
+		f := newSetupFixture(t, "dashboard_password = "+testPassphrase+"\n", "n\n\n")
 		f.linger, f.active = "yes", []bool{true}
 		if err := f.s.do(); err != nil {
 			t.Fatalf("setup = %v\n%s", err, f.out)
 		}
 		for _, line := range f.ran {
 			if strings.Contains(line, "restart") || strings.Contains(line, "enable") {
-				t.Errorf("setup ran %q on a host where nothing changed", line)
+				t.Errorf("setup ran %q on a host where nothing changed and enter was pressed", line)
 			}
 		}
 	})
+
+	// A door written by an earlier run whose restart was declined is still not
+	// the one the daemon is serving. A later run has to be able to apply it.
+	t.Run("can apply a change an earlier run left waiting", func(t *testing.T) {
+		t.Parallel()
+		f := newSetupFixture(t, "dashboard_password = "+testPassphrase+"\n", "n\ny\n")
+		f.linger, f.active = "yes", []bool{true}
+		if err := f.s.do(); err != nil {
+			t.Fatalf("setup = %v\n%s", err, f.out)
+		}
+		if !f.didRun("systemctl --user restart crswd") {
+			t.Errorf("setup could not restart a daemon on a stale configuration; it ran %v", f.ran)
+		}
+	})
+}
+
+// Moving the listener moves the daemon to a new tmux server. Sessions on the old
+// one would be unsandboxed shells nothing lists or reaps, so the address is kept
+// unless the operator insists.
+func TestSetupWillNotMoveTheListenerFromUnderLiveSessions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("enter keeps the current address", func(t *testing.T) {
+		t.Parallel()
+		f := newSetupFixture(t, "", "1\n"+testPassphrase+"\n"+testPassphrase+"\n\n\ny\nn\nn\n")
+		f.sessions = "crswd-aaaa\ncrswd-bbbb\n"
+		if err := f.s.do(); err != nil {
+			t.Fatalf("setup = %v\n%s", err, f.out)
+		}
+		if got := f.file(t); !strings.Contains(got, "listen = "+config.DefaultListen) {
+			t.Errorf("the listener moved with two sessions running under it:\n%s", got)
+		}
+		for _, want := range []string{"2 session(s) are running", "tmux -L crswd-127-0-0-1-8765 kill-server"} {
+			if !strings.Contains(f.out.String(), want) {
+				t.Errorf("setup never said %q:\n%s", want, f.out)
+			}
+		}
+	})
+
+	t.Run("an explicit no moves it", func(t *testing.T) {
+		t.Parallel()
+		f := newSetupFixture(t, "", "1\n"+testPassphrase+"\n"+testPassphrase+"\n\nn\ny\nn\nn\n")
+		f.sessions = "crswd-aaaa\n"
+		if err := f.s.do(); err != nil {
+			t.Fatalf("setup = %v\n%s", err, f.out)
+		}
+		if got := f.file(t); !strings.Contains(got, "listen = 0.0.0.0:8765") {
+			t.Errorf("the operator's own choice of address was not written:\n%s", got)
+		}
+	})
+}
+
+// The environment beats the file. A unit that pins the listener is not argued
+// with: no `listen` is written, and the address printed is the one it serves.
+func TestSetupDefersToAListenerTheUnitPins(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "", "1\n"+testPassphrase+"\n"+testPassphrase+"\ny\nn\nn\n")
+	f.unitEnv = "PATH=/usr/bin CRSW_LISTEN=127.0.0.1:9000"
+	if err := f.s.do(); err != nil {
+		t.Fatalf("setup = %v\n%s", err, f.out)
+	}
+	if got := f.file(t); strings.Contains(got, "listen") {
+		t.Errorf("setup wrote a listen address the unit overrides:\n%s", got)
+	}
+	if want := "http://127.0.0.1:9000/login"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("setup never printed %q, the address the daemon serves:\n%s", want, f.out)
+	}
+}
+
+// `access_enabled = false` beside a password is one door to the daemon, so it
+// is one door here and the password can be replaced.
+func TestSetupReadsDoorsTheWayTheDaemonDoes(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "access_enabled = false\ndashboard_password = "+testPassphrase+"\n", "n\nn\nn\n")
+	if err := f.s.do(); err != nil {
+		t.Fatalf("setup = %v\n%s", err, f.out)
+	}
+	if !strings.Contains(f.out.String(), "door is the dashboard password") {
+		t.Errorf("a switched-off Access key was counted as a second door:\n%s", f.out)
+	}
 }
 
 // The dispatch: arguments are a usage error and kubernetes mode is a refusal,
