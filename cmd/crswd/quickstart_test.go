@@ -46,6 +46,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -2601,7 +2602,7 @@ func TestQuickstartCodexSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the daemon's tmux server: %v", err)
 	}
-	infos, err := ctl.List(t.Context())
+	infos, err := ctl.List(context.Background())
 	if err != nil {
 		t.Fatalf("list the daemon's tmux sessions: %v", err)
 	}
