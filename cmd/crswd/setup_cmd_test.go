@@ -550,15 +550,44 @@ func TestSetupCommandRefusesArgumentsAndKubernetesMode(t *testing.T) {
 func TestSetupWillNotRestartOntoAConfigurationTheDaemonRefuses(t *testing.T) {
 	t.Parallel()
 
-	f := newSetupFixture(t, "dashboard_password = "+testPassphrase+"\nlisten = not-an-address\n", "n\ny\n")
+	f := newSetupFixture(t, "dashboard_password = "+testPassphrase+"\nlisten = not-an-address\n", "n\ny\n\n")
 	f.linger, f.active = "yes", []bool{true}
 
-	err := f.s.do()
-	if err == nil || !strings.Contains(err.Error(), "left as it is") {
-		t.Fatalf("setup = %v, want a refusal to restart", err)
+	if err := f.s.do(); err != nil {
+		t.Fatalf("setup = %v\n%s", err, f.out)
 	}
 	if f.didRun("systemctl --user restart crswd") {
-		t.Error("setup restarted a running daemon onto a configuration it cannot start from")
+		t.Error("setup restarted a running daemon onto a configuration it cannot start from, on a bare enter")
+	}
+	if !strings.Contains(f.out.String(), "The service was left as it is") {
+		t.Errorf("setup never said it left the service alone:\n%s", f.out)
+	}
+}
+
+// A unit may hand the daemon its shared secret through an EnvironmentFile, so
+// the file alone fails validation in every shell. Setup has to stay usable
+// there: the door is written, and the restart is offered with the reason shown.
+func TestSetupWorksWhereTheUnitSuppliesTheSecret(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "", "1\n"+testPassphrase+"\n"+testPassphrase+"\n\ny\ny\ny\n")
+	stripped := strings.Replace(f.file(t), "shared_secret = "+strings.Repeat("ab", 32)+"\n", "", 1)
+	if err := os.WriteFile(f.path, []byte(stripped), 0o600); err != nil {
+		t.Fatalf("rewrite the scratch configuration: %v", err)
+	}
+	f.linger, f.active = "yes", []bool{true}
+
+	if err := f.s.do(); err != nil {
+		t.Fatalf("setup = %v\n%s", err, f.out)
+	}
+	if !strings.Contains(f.file(t), "dashboard_password = "+testPassphrase) {
+		t.Errorf("setup refused every door on a host whose unit supplies the secret:\n%s", f.out)
+	}
+	if !strings.Contains(f.out.String(), "This shell cannot check the configuration") {
+		t.Errorf("setup wrote past a failed check without saying so:\n%s", f.out)
+	}
+	if !f.didRun("systemctl --user restart crswd") {
+		t.Errorf("an explicit yes did not restart the service; it ran %v", f.ran)
 	}
 }
 
@@ -572,6 +601,9 @@ func TestSetupCountsSessionsOnTheDaemonsOwnTmuxServer(t *testing.T) {
 	f.unitEnv = "TMUX_TMPDIR=/run/user/1000/crswd"
 	if err := f.s.do(); err != nil {
 		t.Fatalf("setup = %v\n%s", err, f.out)
+	}
+	if want := "tmux -S /run/user/1000/crswd/tmux-"; !strings.Contains(f.out.String(), want) {
+		t.Errorf("the command printed to end those sessions does not name the socket they are on:\n%s", f.out)
 	}
 	probed := false
 	for _, line := range f.ran {

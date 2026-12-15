@@ -223,6 +223,19 @@ func accessSwitchedOn(value string) bool {
 	return err != nil || on
 }
 
+// shellCannotJudge reports that a candidate's refusal says nothing about the
+// candidate: the file it was made from is refused here for the very same reason.
+//
+// Validation layers the file under this shell's environment, and a unit may
+// give the daemon a value this shell does not have. The shared secret in an
+// EnvironmentFile is the documented case. On such a host every candidate fails
+// the same way, and refusing them all would make the command useless exactly
+// where the configuration is most carefully kept.
+func (s *setup) shellCannotJudge(current []byte, refusal error) bool {
+	baseline := config.Validate(current, s.getenv)
+	return baseline != nil && baseline.Error() == refusal.Error()
+}
+
 // chooseDoor reports the door the file has, and writes a new one if asked. It
 // returns whether the file was written and which door it now names.
 func (s *setup) chooseDoor(current []byte, existing door) (bool, door, error) {
@@ -274,9 +287,15 @@ func (s *setup) chooseDoor(current []byte, existing door) (bool, door, error) {
 		}
 
 		if err := config.Validate(candidate, s.getenv); err != nil {
-			// The daemon's own refusal, which names a setting and never a value.
-			say(s.out, "The daemon would not start on that: %v\nNothing was written. Try again.\n", err)
-			continue
+			if !s.shellCannotJudge(current, err) {
+				// The daemon's own refusal, which names a setting and never a value.
+				say(s.out, "The daemon would not start on that: %v\nNothing was written. Try again.\n", err)
+				continue
+			}
+			sayln(s.out, "")
+			say(s.out, "This shell cannot check the configuration: the file as it stands fails here the same way (%v).\n", err)
+			sayln(s.out, "That is usual when the service unit supplies a value through its own environment.")
+			sayln(s.out, "The daemon makes the same check when it starts, and setup confirms it stayed up.")
 		}
 
 		wrote, err := s.write(current, candidate, existing, chosen)
@@ -358,7 +377,7 @@ func (s *setup) newListen(current []byte) (string, error) {
 	say(s.out, "%d session(s) are running under the current address, %s.\n", live, now)
 	sayln(s.out, "A daemon moved to a new address starts on a new tmux server: it would not list them,")
 	sayln(s.out, "could not destroy them, and would never reap them. Destroy them from the dashboard first,")
-	say(s.out, "or end them all with: tmux -L %s kill-server\n", tmuxctl.SocketFor(now))
+	say(s.out, "or end them all with: tmux %s kill-server\n", strings.Join(s.tmuxServer(now), " "))
 	keep, err := s.confirm(fmt.Sprintf("Keep listening on %s for now?", now), true)
 	if err != nil {
 		return "", err
@@ -377,15 +396,22 @@ func (s *setup) newListen(current []byte) (string, error) {
 // by path, so the count is of the server the daemon is using and an empty
 // answer is not just a look in the wrong directory.
 func (s *setup) sessionsOn(listen string) int {
-	server := []string{"-L", tmuxctl.SocketFor(listen)}
-	if dir := s.unitEnvironment("TMUX_TMPDIR"); dir != "" {
-		server = []string{"-S", filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), tmuxctl.SocketFor(listen))}
-	}
-	out, err := s.run("tmux", append(server, "list-sessions", "-F", "#{session_name}")...)
+	out, err := s.run("tmux", append(s.tmuxServer(listen), "list-sessions", "-F", "#{session_name}")...)
 	if err != nil {
 		return 0
 	}
 	return len(strings.Fields(out))
+}
+
+// tmuxServer is how to address the tmux server of a daemon listening on listen:
+// by name, or by path where the unit keeps its sockets somewhere of its own. The
+// count and the command printed for the operator both use it, so the sessions
+// reported are the ones the printed command ends.
+func (s *setup) tmuxServer(listen string) []string {
+	if dir := s.unitEnvironment("TMUX_TMPDIR"); dir != "" {
+		return []string{"-S", filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), tmuxctl.SocketFor(listen))}
+	}
+	return []string{"-L", tmuxctl.SocketFor(listen)}
 }
 
 // unitListen is the listen address the service unit pins through its own
@@ -586,7 +612,19 @@ func (s *setup) offerService(configChanged bool) error {
 		return fmt.Errorf("read the configuration file: %w", err)
 	}
 	if err := config.Validate(onDisk, s.getenv); err != nil {
-		return fmt.Errorf("the configuration on disk would not start the daemon, so the service was left as it is: %w", err)
+		// A question and never a refusal: this shell may lack something the
+		// unit's environment supplies. The default is the answer that changes
+		// nothing.
+		say(s.out, "Checked from this shell, the configuration on disk would not start the daemon: %v\n", err)
+		sayln(s.out, "If the service unit supplies what is missing, it will start; if not, it will stop and stay stopped.")
+		anyway, err := s.confirm("Go ahead anyway?", false)
+		if err != nil {
+			return err
+		}
+		if !anyway {
+			sayln(s.out, "The service was left as it is.")
+			return nil
+		}
 	}
 
 	if _, err := s.run("systemctl", argv...); err != nil {
