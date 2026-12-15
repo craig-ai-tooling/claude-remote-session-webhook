@@ -83,6 +83,27 @@ func Set(contents []byte, key, value string) []byte {
 	return []byte(strings.Join(out, "\n"))
 }
 
+// Unset returns the file's contents without the assignment of one key.
+//
+// It removes the line rather than commenting it out: the keys this is called
+// for include a credential, and a secret left in the file under a `#` is still a
+// secret in the file. A line that is already a comment is the operator's own
+// note and is left, as is every other line. A key that is not set is no change.
+func Unset(contents []byte, key string) []byte {
+	lines := strings.Split(string(contents), "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			if name, _, found := strings.Cut(trimmed, "="); found && strings.TrimSpace(name) == key {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return []byte(strings.Join(out, "\n"))
+}
+
 const (
 	// tempPrefix names the file an atomic write goes through, in the directory
 	// it is writing into.

@@ -56,6 +56,11 @@ const theKeygenReport = "runKeygen"
 // nothing else in the file that grew one later.
 const theUnitReport = "runUnitCommand"
 
+// theSetupReport is the sixth, on the same terms: `crswd setup` runs instead of
+// the daemon, so no audit trail is being written for its prompts to interleave
+// with, and a person at a terminal is the only reader it has.
+const theSetupReport = "runSetupCommand"
+
 // TestDiagnosticsGoToStderr is FR-023a as a property of the whole daemon rather
 // than of one sink: nothing it is built from writes a human-readable line to
 // standard output.
@@ -96,7 +101,7 @@ func TestDiagnosticsGoToStderr(t *testing.T) {
 			if call, ok := n.(*ast.CallExpr); ok {
 				if fn, ok := call.Fun.(*ast.Ident); ok &&
 					(fn.Name == theSubcommandsReport || fn.Name == theVersionReport ||
-						fn.Name == theKeygenReport || fn.Name == theUnitReport) {
+						fn.Name == theKeygenReport || fn.Name == theUnitReport || fn.Name == theSetupReport) {
 					for _, arg := range call.Args {
 						permitted[arg.Pos()] = true
 					}

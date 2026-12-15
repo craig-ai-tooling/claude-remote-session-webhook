@@ -615,7 +615,14 @@ CONFIG
 # somebody else's machine.
 next_steps() {
   say ""
-  say "Two things are left. The second is one command."
+  say "One command is left, and it asks before it changes anything:"
+  say ""
+  say "     crswd setup"
+  say ""
+  say "It gives the dashboard a door, offers to keep the service running after"
+  say "you log out, starts it, and prints the address to open."
+  say ""
+  say "Or do the same by hand. Two things are left; the second is one command."
   say ""
   say "1. Give the dashboard a door, in ~/$CONFIG. It has none, and a daemon with"
   say "   none serves the API and admits nobody to the dashboard: a browser gets"
