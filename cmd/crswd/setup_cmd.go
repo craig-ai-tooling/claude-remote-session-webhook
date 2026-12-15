@@ -223,17 +223,30 @@ func accessSwitchedOn(value string) bool {
 	return err != nil || on
 }
 
-// shellCannotJudge reports that a candidate's refusal says nothing about the
-// candidate: the file it was made from is refused here for the very same reason.
+// validate is config.Validate from where this command stands: an operator's
+// shell, which may not hold the shared secret.
 //
-// Validation layers the file under this shell's environment, and a unit may
-// give the daemon a value this shell does not have. The shared secret in an
-// EnvironmentFile is the documented case. On such a host every candidate fails
-// the same way, and refusing them all would make the command useless exactly
-// where the configuration is most carefully kept.
-func (s *setup) shellCannotJudge(current []byte, refusal error) bool {
-	baseline := config.Validate(current, s.getenv)
-	return baseline != nil && baseline.Error() == refusal.Error()
+// A unit may hand the daemon its secret through an EnvironmentFile, and then no
+// file on that host validates from a shell: the check stops at the missing
+// secret and says nothing about the rest. Waving such a file through would hide
+// a malformed address behind the secret's absence. So where neither this shell
+// nor the file names a secret, a stand-in is supplied for the length of the
+// check and every other setting is judged for real. The stand-in is never
+// written anywhere; whether the unit really supplies one is the daemon's own
+// start to say, which is why the service is checked after it.
+func (s *setup) validate(contents []byte) error {
+	getenv := s.getenv
+	if file, err := config.ParseFile(s.path, contents, io.Discard); err == nil {
+		if _, inFile := file.Lookup(config.EnvSharedSecret); !inFile && s.getenv(config.EnvSharedSecret) == "" {
+			getenv = func(name string) string {
+				if name == config.EnvSharedSecret {
+					return strings.Repeat("0123456789abcdef", 4)
+				}
+				return s.getenv(name)
+			}
+		}
+	}
+	return config.Validate(contents, getenv)
 }
 
 // chooseDoor reports the door the file has, and writes a new one if asked. It
@@ -286,16 +299,10 @@ func (s *setup) chooseDoor(current []byte, existing door) (bool, door, error) {
 			return false, existing, err
 		}
 
-		if err := config.Validate(candidate, s.getenv); err != nil {
-			if !s.shellCannotJudge(current, err) {
-				// The daemon's own refusal, which names a setting and never a value.
-				say(s.out, "The daemon would not start on that: %v\nNothing was written. Try again.\n", err)
-				continue
-			}
-			sayln(s.out, "")
-			say(s.out, "This shell cannot check the configuration: the file as it stands fails here the same way (%v).\n", err)
-			sayln(s.out, "That is usual when the service unit supplies a value through its own environment.")
-			sayln(s.out, "The daemon makes the same check when it starts, and setup confirms it stayed up.")
+		if err := s.validate(candidate); err != nil {
+			// The daemon's own refusal, which names a setting and never a value.
+			say(s.out, "The daemon would not start on that: %v\nNothing was written. Try again.\n", err)
+			continue
 		}
 
 		wrote, err := s.write(current, candidate, existing, chosen)
@@ -514,14 +521,25 @@ func (s *setup) write(current, candidate []byte, existing, chosen door) (bool, e
 		return false, nil
 	}
 
+	// The backup is the file the daemon falls back to when the live one stops
+	// loading, so only a file the daemon could start from is allowed to become
+	// it. Replacing a working backup with a broken original would leave a host
+	// with no known-good copy at all.
 	backup := config.BackupPath(s.path)
-	if err := config.WriteFile(backup, current, 0o600); err != nil {
-		return false, fmt.Errorf("keep a copy of the configuration before changing it: %w", err)
+	kept := s.validate(current) == nil
+	if kept {
+		if err := config.WriteFile(backup, current, 0o600); err != nil {
+			return false, fmt.Errorf("keep a copy of the configuration before changing it: %w", err)
+		}
 	}
 	if err := config.WriteFile(s.path, candidate, 0o600); err != nil {
 		return false, err
 	}
-	say(s.out, "Wrote %s. The file it replaced is %s.\n", s.path, backup)
+	if kept {
+		say(s.out, "Wrote %s. The file it replaced is %s.\n", s.path, backup)
+	} else {
+		say(s.out, "Wrote %s. The file it replaced would not have started the daemon, so %s was left as it was.\n", s.path, backup)
+	}
 	return true, nil
 }
 
@@ -611,7 +629,7 @@ func (s *setup) offerService(configChanged bool) error {
 	if err != nil {
 		return fmt.Errorf("read the configuration file: %w", err)
 	}
-	if err := config.Validate(onDisk, s.getenv); err != nil {
+	if err := s.validate(onDisk); err != nil {
 		// A question and never a refusal: this shell may lack something the
 		// unit's environment supplies. The default is the answer that changes
 		// nothing.

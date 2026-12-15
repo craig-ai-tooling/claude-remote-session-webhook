@@ -583,11 +583,54 @@ func TestSetupWorksWhereTheUnitSuppliesTheSecret(t *testing.T) {
 	if !strings.Contains(f.file(t), "dashboard_password = "+testPassphrase) {
 		t.Errorf("setup refused every door on a host whose unit supplies the secret:\n%s", f.out)
 	}
-	if !strings.Contains(f.out.String(), "This shell cannot check the configuration") {
-		t.Errorf("setup wrote past a failed check without saying so:\n%s", f.out)
-	}
 	if !f.didRun("systemctl --user restart crswd") {
-		t.Errorf("an explicit yes did not restart the service; it ran %v", f.ran)
+		t.Errorf("a yes did not restart the service; it ran %v", f.ran)
+	}
+	if strings.Contains(f.file(t), "0123456789abcdef") {
+		t.Errorf("the stand-in secret used for the check reached the file:\n%s", f.file(t))
+	}
+}
+
+// The secret being elsewhere must not hide anything else: a malformed address is
+// still refused on such a host.
+func TestSetupStillRefusesABadValueWhereTheUnitSuppliesTheSecret(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "", "1\n"+testPassphrase+"\n"+testPassphrase+"\nnot-an-address\n")
+	stripped := strings.Replace(f.file(t), "shared_secret = "+strings.Repeat("ab", 32)+"\n", "", 1)
+	if err := os.WriteFile(f.path, []byte(stripped), 0o600); err != nil {
+		t.Fatalf("rewrite the scratch configuration: %v", err)
+	}
+
+	_ = f.s.do() //nolint:errcheck // the script ends under the retry prompt; what matters is what was written.
+	if got := f.file(t); got != stripped {
+		t.Errorf("a value the daemon refuses was written because the secret was not in reach:\n%s", got)
+	}
+	if !strings.Contains(f.out.String(), "The daemon would not start on that") {
+		t.Errorf("setup never reported the refusal:\n%s", f.out)
+	}
+}
+
+// The backup is what the daemon falls back to. A broken original must not
+// replace a working one.
+func TestSetupKeepsAWorkingBackupWhenTheOriginalIsBroken(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "listen = not-an-address\n", "1\n"+testPassphrase+"\n"+testPassphrase+"\n0.0.0.0:8765\ny\ny\ny\n")
+	const working = "the last known-good file"
+	if err := os.WriteFile(config.BackupPath(f.path), []byte(working), 0o600); err != nil {
+		t.Fatalf("plant a backup: %v", err)
+	}
+	f.active = []bool{false, true}
+
+	if err := f.s.do(); err != nil {
+		t.Fatalf("setup = %v\n%s", err, f.out)
+	}
+	if got, err := os.ReadFile(config.BackupPath(f.path)); err != nil || string(got) != working {
+		t.Errorf("the working backup was replaced by a file the daemon cannot start from (err %v):\n%s", err, got)
+	}
+	if !strings.Contains(f.file(t), "listen = 0.0.0.0:8765") {
+		t.Errorf("the repaired configuration was not written:\n%s", f.file(t))
 	}
 }
 
