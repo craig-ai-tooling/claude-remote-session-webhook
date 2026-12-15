@@ -789,6 +789,42 @@ func TestInstallPlacesWhatItDownloaded(t *testing.T) {
 	}
 }
 
+// TestConfigFollowsXDGConfigHome holds the installer to the path the daemon and
+// `crswd setup` read (config.DefaultPath). With an absolute $XDG_CONFIG_HOME the
+// file belongs there, and what the installer prints must name that path: a
+// configuration written to ~/.config on such a host is one nothing reads, and
+// `crswd setup` then says to run the installer first.
+func TestConfigFollowsXDGConfigHome(t *testing.T) {
+	t.Parallel()
+	needsOpenSSL(t)
+
+	xdg := t.TempDir()
+	r := fakeRelease(t, "v0.42", "amd64")
+	script := "export XDG_CONFIG_HOME=" + xdg + "\n" + r.signedBy(t, readInstaller(t))
+	got := runInstaller(t, script, r.dir, r.version)
+	if got.err != nil {
+		t.Fatalf("the installer refused a release it published itself: %v\nstderr:\n%s", got.err, got.stderr)
+	}
+
+	body, err := os.ReadFile(filepath.Join(xdg, "crswd", "config")) //nolint:gosec // G304: xdg is this test's own t.TempDir.
+	if err != nil {
+		t.Fatalf("no configuration under $XDG_CONFIG_HOME, where the daemon reads it: %v", err)
+	}
+	if !strings.Contains(string(body), "shared_secret") {
+		t.Errorf("the configuration under $XDG_CONFIG_HOME has no shared_secret")
+	}
+	if _, err := os.Stat(filepath.Join(got.home, ".config", "crswd", "config")); err == nil {
+		t.Errorf("the installer also wrote ~/.config/crswd/config, a file nothing reads on this host")
+	}
+	want := filepath.Join(xdg, "crswd", "config")
+	if !strings.Contains(got.stdout, want) {
+		t.Errorf("the installer never named %s, the file it wrote:\n%s", want, got.stdout)
+	}
+	if strings.Contains(got.stdout, "~/.config/crswd/config") {
+		t.Errorf("the installer printed ~/.config/crswd/config on a host that keeps its configuration elsewhere:\n%s", got.stdout)
+	}
+}
+
 // TestConfigModeIs0600 is FR-017. The file is written to hold the shared
 // secret, and a mode inherited from the umask is 0644 on a stock host: a
 // credential for a daemon that runs unsandboxed code, readable by every account
