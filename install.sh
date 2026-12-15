@@ -49,21 +49,7 @@ readonly UNIT_ASSET="crswd.service"
 readonly BINARY=".local/bin/crswd"
 readonly UNIT=".config/systemd/user/crswd.service"
 readonly UNIT_RECORD=".local/share/crswd/crswd.service.sha256"
-# Where crswd reads its configuration: the rule config.DefaultPath applies, minus
-# $CRSW_CONFIG_FILE, which is an operator override and not an install location.
-# $XDG_CONFIG_HOME wins when it is an absolute path, else ~/.config. CONFIG_FILE
-# is the path written; CONFIG_SHOWN is the same path as printed, `~/…` by default.
-case "${XDG_CONFIG_HOME:-}" in
-  /*)
-    CONFIG_FILE="${XDG_CONFIG_HOME%/}/crswd/config"
-    CONFIG_SHOWN="$CONFIG_FILE"
-    ;;
-  *)
-    CONFIG_FILE="$HOME/.config/crswd/config"
-    CONFIG_SHOWN="~/.config/crswd/config"
-    ;;
-esac
-readonly CONFIG_FILE CONFIG_SHOWN
+readonly CONFIG=".config/crswd/config"
 
 # The operator's hardening override. systemd merges <unit>.d/*.conf over the
 # unit, so this is where a host's own deviation lives WITHOUT making the unit
@@ -471,8 +457,8 @@ DROPIN
 # other mode.
 write_config() {
   local secret
-  if [ -e "$CONFIG_FILE" ]; then
-    say "$CONFIG_SHOWN exists — leaving it alone"
+  if [ -e "$HOME/$CONFIG" ]; then
+    say "~/$CONFIG exists — leaving it alone"
     return 0
   fi
 
@@ -502,7 +488,7 @@ write_config() {
     say "created ~/$ROOT — the only directory sessions will be allowed to run in"
   fi
 
-  mkdir -p -- "${CONFIG_FILE%/*}"
+  mkdir -p -- "$HOME/${CONFIG%/*}"
   # Created under a 0077 umask rather than written and then chmod'd: between
   # those two there is a moment where a file that now does hold the shared
   # secret is readable by every account on this host. The chmod after it is not
@@ -593,12 +579,12 @@ CONFIG
 # remote-control command.
 CONFIG
       printf 'start_commands = rc=%s\n' 'claude --dangerously-skip-permissions --remote-control {name}'
-    } > "$CONFIG_FILE"
+    } > "$HOME/$CONFIG"
   )
-  chmod 0600 -- "$CONFIG_FILE"
+  chmod 0600 -- "$HOME/$CONFIG"
   # That one was generated, never which one. The line an operator reads here is
   # the line an operator pastes into an issue.
-  say "wrote $CONFIG_SHOWN (mode 0600, with a generated shared_secret, allowed_roots = ~/$ROOT and the rc start command for the Remote Control switch)"
+  say "wrote ~/$CONFIG (mode 0600, with a generated shared_secret, allowed_roots = ~/$ROOT and the rc start command for the Remote Control switch)"
 }
 
 # What is left, said plainly, because nothing else is going to say it. Both of
@@ -638,7 +624,7 @@ next_steps() {
   say ""
   say "Or do the same by hand. Two things are left; the second is one command."
   say ""
-  say "1. Give the dashboard a door, in $CONFIG_SHOWN. It has none, and a daemon with"
+  say "1. Give the dashboard a door, in ~/$CONFIG. It has none, and a daemon with"
   say "   none serves the API and admits nobody to the dashboard: a browser gets"
   say "   the same refusal a stranger gets. Pick the one that fits this host —"
   say ""
@@ -654,7 +640,7 @@ next_steps() {
   say ""
   say "2. systemctl --user enable --now crswd"
   say ""
-  say "shared_secret and allowed_roots are both set in $CONFIG_SHOWN. Read it first —"
+  say "shared_secret and allowed_roots are both set in ~/$CONFIG. Read it first —"
   say "allowed_roots is the only thing bounding what a session can reach."
   say ""
   say "Nothing was enabled and nothing is running: this installer starts no service."
