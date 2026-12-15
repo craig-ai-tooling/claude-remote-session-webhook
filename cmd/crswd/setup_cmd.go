@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -370,8 +371,17 @@ func (s *setup) newListen(current []byte) (string, error) {
 
 // sessionsOn counts the tmux sessions on the server a daemon listening on
 // listen owns. No server is no sessions.
+//
+// tmux keeps a named socket under $TMUX_TMPDIR, and the daemon's is the unit's,
+// which need not be this shell's. Where the unit sets one the socket is named
+// by path, so the count is of the server the daemon is using and an empty
+// answer is not just a look in the wrong directory.
 func (s *setup) sessionsOn(listen string) int {
-	out, err := s.run("tmux", "-L", tmuxctl.SocketFor(listen), "list-sessions", "-F", "#{session_name}")
+	server := []string{"-L", tmuxctl.SocketFor(listen)}
+	if dir := s.unitEnvironment("TMUX_TMPDIR"); dir != "" {
+		server = []string{"-S", filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()), tmuxctl.SocketFor(listen))}
+	}
+	out, err := s.run("tmux", append(server, "list-sessions", "-F", "#{session_name}")...)
 	if err != nil {
 		return 0
 	}
@@ -381,13 +391,17 @@ func (s *setup) sessionsOn(listen string) int {
 // unitListen is the listen address the service unit pins through its own
 // environment, or "" when it pins none. An EnvironmentFile is not seen here;
 // the check after a start is what catches a daemon that came up elsewhere.
-func (s *setup) unitListen() string {
+func (s *setup) unitListen() string { return s.unitEnvironment(config.EnvListen) }
+
+// unitEnvironment is the value the service unit's own Environment= lines give
+// one variable, or "" when they give none.
+func (s *setup) unitEnvironment(name string) string {
 	out, err := s.run("systemctl", "--user", "show", serviceName, "--property=Environment", "--value")
 	if err != nil {
 		return ""
 	}
 	for _, assignment := range strings.Fields(out) {
-		if value, ok := strings.CutPrefix(assignment, config.EnvListen+"="); ok {
+		if value, ok := strings.CutPrefix(assignment, name+"="); ok {
 			return value
 		}
 	}
@@ -564,6 +578,17 @@ func (s *setup) offerService(configChanged bool) error {
 		say(s.out, "Left as it is. When you are ready: systemctl %s\n", strings.Join(argv, " "))
 		return nil
 	}
+	// Checked again here, whatever this run did or did not write. The file may
+	// have been edited by hand since the daemon last read it, and a restart onto
+	// a configuration the daemon refuses takes a working one offline.
+	onDisk, err := os.ReadFile(s.path)
+	if err != nil {
+		return fmt.Errorf("read the configuration file: %w", err)
+	}
+	if err := config.Validate(onDisk, s.getenv); err != nil {
+		return fmt.Errorf("the configuration on disk would not start the daemon, so the service was left as it is: %w", err)
+	}
+
 	if _, err := s.run("systemctl", argv...); err != nil {
 		return fmt.Errorf("systemctl %s failed: %w; the daemon's own reason is in `%s`", strings.Join(argv, " "), err, journalCommandLine)
 	}

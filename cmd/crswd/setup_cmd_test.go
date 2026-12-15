@@ -544,3 +544,42 @@ func TestSetupCommandRefusesArgumentsAndKubernetesMode(t *testing.T) {
 		t.Errorf("a refused setup wrote to stdout: %q", out.String())
 	}
 }
+
+// A restart onto a file the daemon refuses takes a working daemon offline. The
+// file is checked before the service is touched, whoever last edited it.
+func TestSetupWillNotRestartOntoAConfigurationTheDaemonRefuses(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "dashboard_password = "+testPassphrase+"\nlisten = not-an-address\n", "n\ny\n")
+	f.linger, f.active = "yes", []bool{true}
+
+	err := f.s.do()
+	if err == nil || !strings.Contains(err.Error(), "left as it is") {
+		t.Fatalf("setup = %v, want a refusal to restart", err)
+	}
+	if f.didRun("systemctl --user restart crswd") {
+		t.Error("setup restarted a running daemon onto a configuration it cannot start from")
+	}
+}
+
+// The daemon's tmux socket lives under the unit's TMUX_TMPDIR, which need not be
+// the shell's. The session count has to look where the daemon does.
+func TestSetupCountsSessionsOnTheDaemonsOwnTmuxServer(t *testing.T) {
+	t.Parallel()
+
+	f := newSetupFixture(t, "", "1\n"+testPassphrase+"\n"+testPassphrase+"\n\n\ny\nn\nn\n")
+	f.sessions = "crswd-aaaa\n"
+	f.unitEnv = "TMUX_TMPDIR=/run/user/1000/crswd"
+	if err := f.s.do(); err != nil {
+		t.Fatalf("setup = %v\n%s", err, f.out)
+	}
+	probed := false
+	for _, line := range f.ran {
+		if strings.HasPrefix(line, "tmux -S /run/user/1000/crswd/tmux-") && strings.Contains(line, "/crswd-127-0-0-1-8765 list-sessions") {
+			probed = true
+		}
+	}
+	if !probed {
+		t.Errorf("the session count did not look under the unit's TMUX_TMPDIR; it ran %v", f.ran)
+	}
+}
