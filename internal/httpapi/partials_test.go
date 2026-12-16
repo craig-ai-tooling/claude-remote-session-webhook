@@ -1566,7 +1566,7 @@ func TestNoTemplateCarriesAValueThatBelongsInATokenOrAnOrigin(t *testing.T) {
 var (
 	scriptElement = regexp.MustCompile(`(?is)<script([^>]*)>(.*?)</script>`)
 	scriptOpener  = regexp.MustCompile(`(?i)<script`)
-	scriptSource  = regexp.MustCompile(`^src="/static/([^"]+)"\s+defer$`)
+	scriptSource  = regexp.MustCompile(`^src="\{\{ asset "([^"]+)" \}\}"\s+defer$`)
 )
 
 // TestEveryScriptATemplateLoadsIsAnEmbeddedAssetAndNeverAnInlineOne is the half
@@ -1605,7 +1605,7 @@ func TestEveryScriptATemplateLoadsIsAnEmbeddedAssetAndNeverAnInlineOne(t *testin
 			}
 			ref := scriptSource.FindStringSubmatch(strings.TrimSpace(element[1]))
 			if ref == nil {
-				t.Errorf(`web/%s loads a script as <script%s>; the one permitted spelling is src="/static/<file>.js" defer`, p, element[1])
+				t.Errorf(`web/%s loads a script as <script%s>; the one permitted spelling is src="{{ asset "<file>.js" }}" defer`, p, element[1])
 				continue
 			}
 			if _, err := fs.Stat(web.Static, path.Join(staticRoot, ref[1])); err != nil {
@@ -1648,7 +1648,7 @@ func TestEveryPageLoadsTheLoopThatDrivesItsRain(t *testing.T) {
 			continue
 		}
 		drawn++
-		if !strings.Contains(page, `src="/static/crswd.js"`) {
+		if !strings.Contains(page, `src="`+assetURL("crswd.js")+`"`) {
 			t.Errorf("the %s page renders a rain canvas and loads no script; the canvas is an empty rectangle in a browser and nothing here would say so", name)
 		}
 	}

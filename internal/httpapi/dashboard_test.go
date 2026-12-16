@@ -1492,7 +1492,7 @@ func TestNoPageThisMilestoneServesFetchesFromAnotherOrigin(t *testing.T) {
 				if otherOrigin.MatchString(ref[2]) {
 					t.Errorf("%s fetches %s=%q, which is another origin (FR-025, SC-005):\n%s", what, ref[1], ref[2], page)
 				}
-				linked = linked || ref[2] == "/static/crswd.css"
+				linked = linked || ref[2] == assetURL("crswd.css")
 			}
 			// The one reference every page really makes. A page that stopped
 			// linking the stylesheet would satisfy "no external origin" by
