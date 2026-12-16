@@ -30,9 +30,11 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nctiggy/claude-remote-session-webhook/internal/buildinfo"
+	"github.com/nctiggy/claude-remote-session-webhook/web"
 )
 
 // The browser door's response headers, named here once each because the name a
@@ -116,10 +118,10 @@ const headerETag = "ETag"
 //
 // contracts/dashboard.md exempts the two assets from no-store because they hold
 // no session data and caching them is what makes the page cheap. What it does not
-// give them is a freshness lifetime, and this is why: the URLs carry no
-// fingerprint, so a `max-age` would let a browser run the previous binary's
-// script against this one's markup for as long as the lifetime lasted — and the
-// script is the whole of the dashboard's client code. The entity tag below is a
+// give them is a freshness lifetime, and this is why: the route ignores the
+// fingerprint assetURL puts in the query, so a page left open from the previous
+// binary is answered with this one's file, and a `max-age` would let a browser
+// keep the old script against new markup for as long as the lifetime lasted. The entity tag below is a
 // hash of the embedded bytes, so a revalidation is exact and an unchanged asset
 // costs a 304 with no body.
 const cacheControlRevalidate = "no-cache"
@@ -236,6 +238,57 @@ func (s *Server) serveAsset(a asset) http.HandlerFunc {
 	}
 }
 
+// assetFingerprintLength is how much of an asset's hash its URL carries. Twelve
+// base64 characters are 72 bits, which tells two builds of one file apart; it is
+// a cache key, not an integrity check, so it does not need the whole digest.
+const assetFingerprintLength = 12
+
+// assetURL is the address a page links an embedded asset by: its path, and a
+// query naming the bytes it holds.
+//
+// `Cache-Control: no-cache` above asks every cache to revalidate, and the journal
+// shows that request is not always honoured. Behind a proxy that gives static
+// file types its own browser lifetime, an updated daemon served new markup while
+// the browser went on running the previous binary's stylesheet and script for
+// hours: 98 page views and 8 asset fetches over three days, and none after
+// either of two updates. That is the exact failure cacheControlRevalidate's
+// comment describes, arriving from a layer this daemon does not configure.
+//
+// With the hash in the URL no cache has to cooperate. A new binary with a changed
+// asset renders a different address, which nothing has stored; an unchanged asset
+// keeps its address and stays cached. The route ignores the query, so an old page
+// still open against a new daemon is served the current file instead of a 404.
+//
+// A name that is not an embedded asset renders the bare path. The page then links
+// a route that does not exist, which TestEveryPageLinksItsAssetsByFingerprint
+// reports, where a panic here would take the whole page with it.
+func assetURL(name string) string {
+	p := "/" + staticRoot + "/" + name
+	if tag, ok := assetFingerprints()[name]; ok {
+		return p + "?v=" + tag
+	}
+	return p
+}
+
+// assetFingerprints hashes the embedded tree once. The tree is compiled into the
+// binary, so the answer cannot change while the process runs.
+var assetFingerprints = sync.OnceValue(func() map[string]string {
+	tags := make(map[string]string)
+	entries, err := fs.ReadDir(web.Static, staticRoot)
+	if err != nil {
+		return tags
+	}
+	for _, entry := range entries {
+		body, err := fs.ReadFile(web.Static, path.Join(staticRoot, entry.Name()))
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(body)
+		tags[entry.Name()] = base64.RawURLEncoding.EncodeToString(sum[:])[:assetFingerprintLength]
+	}
+	return tags
+})
+
 // errPageNotRendered is what the trail records when a page could not be built.
 // Like every other reason in this repo it is a constant authored here: the
 // template engine's own error can name a field, a value, or a session, and none
@@ -319,6 +372,7 @@ func parseTemplates(fsys fs.FS) (*template.Template, error) {
 	// --version prints, so the footer and the command line cannot disagree.
 	set := template.New("").Funcs(template.FuncMap{
 		"version": func() string { return buildinfo.Version },
+		"asset":   assetURL,
 	})
 	source := make(map[string]string)
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {

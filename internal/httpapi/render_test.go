@@ -265,7 +265,8 @@ func TestTheEmbeddedAssetsAreServedThroughTheBrowserDoor(t *testing.T) {
 			}
 
 			// The contract's one exemption from no-store, taken as a revalidation
-			// rather than as a lifetime: the URL carries no fingerprint, so a
+			// rather than as a lifetime: a page left open from the last binary asks
+			// this same route, and the query on it is not part of the route, so a
 			// browser must never serve the previous binary's script against this
 			// one's markup.
 			if got := w.Header().Get(headerCacheControl); got != cacheControlRevalidate {

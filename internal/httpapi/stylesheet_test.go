@@ -8,6 +8,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"io/fs"
 	"os"
 	"regexp"
@@ -874,7 +876,7 @@ func TestThePageLinksTheStylesheetThatIsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the embedded fleet page: %v", err)
 	}
-	if !strings.Contains(string(page), `href="/static/crswd.css"`) {
+	if !strings.Contains(string(page), `href="{{ asset "crswd.css" }}"`) {
 		t.Error("the fleet page links no stylesheet at the path web/static/ embeds it under")
 	}
 }
@@ -4279,6 +4281,42 @@ func TestTheDialogIsPinnedToTheDocumentOnTouch(t *testing.T) {
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("crswd.js does not carry %q, so the create dialog stays fixed to the viewport under a phone's keyboard", want)
+		}
+	}
+}
+
+// TestEveryPageLinksItsAssetsByFingerprint holds the address a page gives its
+// stylesheet and script to the bytes this binary embeds. `no-cache` asks a cache
+// to revalidate and a proxy in front of the daemon is free not to: an updated
+// daemon then serves new markup to a browser still running the last binary's
+// script. With the hash in the address a changed file is a different URL.
+func TestEveryPageLinksItsAssetsByFingerprint(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"crswd.css", "crswd.js"} {
+		body, err := fs.ReadFile(web.Static, "static/"+name)
+		if err != nil {
+			t.Fatalf("read the embedded %s: %v", name, err)
+		}
+		sum := sha256.Sum256(body)
+		want := "/static/" + name + "?v=" + base64.RawURLEncoding.EncodeToString(sum[:])[:assetFingerprintLength]
+		if got := assetURL(name); got != want {
+			t.Errorf("assetURL(%q) = %q, want %q: the address does not name the bytes it serves", name, got, want)
+		}
+	}
+
+	pages, err := fs.Glob(web.Templates, "templates/*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("list the embedded pages: %v (%d found)", err, len(pages))
+	}
+	bare := regexp.MustCompile(`(href|src)="/static/`)
+	for _, p := range pages {
+		source, err := fs.ReadFile(web.Templates, p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		if bare.Match(source) {
+			t.Errorf("%s links an asset by its bare path, so a browser holding the last build's copy goes on using it after an update", p)
 		}
 	}
 }
