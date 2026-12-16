@@ -4261,3 +4261,24 @@ func TestTheInputClientRemembersTheClickedButton(t *testing.T) {
 		}
 	}
 }
+
+// TestTheDialogIsPinnedToTheDocumentOnTouch holds the one script that moves the
+// create dialog. A modal <dialog> is fixed to the viewport, a phone's keyboard
+// moves the viewport, and iOS then draws the caret below the field being typed
+// in. The script pins the dialog to the document instead, and only for a coarse
+// pointer: on a desktop it would buy nothing and let the dialog scroll away.
+func TestTheDialogIsPinnedToTheDocumentOnTouch(t *testing.T) {
+	t.Parallel()
+
+	js := script(t)
+	for _, want := range []string{
+		"window.matchMedia('(pointer: coarse)').matches",
+		"dialog.style.position = 'absolute'",
+		"window.scrollY",
+		"dialog.style.insetBlockEnd = 'auto'",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("crswd.js does not carry %q, so the create dialog stays fixed to the viewport under a phone's keyboard", want)
+		}
+	}
+}

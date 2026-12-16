@@ -1093,6 +1093,41 @@
     });
   }
 
+  /*
+   * On a touch device the dialog is pinned to the document instead of to the
+   * viewport, and it is pinned here because only a script knows where the page
+   * is scrolled to.
+   *
+   * A modal <dialog> is `position: fixed`. A phone bringing a field above its
+   * keyboard moves the viewport, the fixed box is laid out again a moment later,
+   * and iOS draws the caret from the rectangle it was given before that: the
+   * cursor sits below the field the operator is typing in. A box in the document
+   * has no second layout to wait for, so the caret is where the text is.
+   *
+   * The offset is the scroll position at the moment of the tap plus the page's
+   * own spacing token, so the dialog opens at the top of what the operator is
+   * looking at and both text fields clear the keyboard. `auto` on the far edge
+   * hands the height back to the content; the browser's own cap still holds.
+   *
+   * Set on the click rather than after the dialog opens: the platform acts on
+   * `command` after this listener returns, so the box is already in place when
+   * it is first drawn. With no script the dialog stays fixed, which is the
+   * platform's default and works everywhere but under that keyboard. A mouse
+   * never gets this, since a desktop has no keyboard to move the viewport and a
+   * dialog that scrolls away with the page is a cost with nothing bought.
+   */
+  for (const trigger of document.querySelectorAll('button[command="show-modal"][commandfor]')) {
+    trigger.addEventListener('click', () => {
+      const dialog = document.getElementById(trigger.getAttribute('commandfor'));
+      if (!dialog || !window.matchMedia('(pointer: coarse)').matches) {
+        return;
+      }
+      dialog.style.position = 'absolute';
+      dialog.style.insetBlockStart = `calc(${Math.round(window.scrollY)}px + var(--s3))`;
+      dialog.style.insetBlockEnd = 'auto';
+    });
+  }
+
   const show = (message, form) => {
     /*
      * A form inside an open dialog is answered inside it, and nowhere else.
@@ -1558,6 +1593,14 @@
 
   const openDialog = (harness) => {
     if (!dialog.open) {
+      // The same pin the trigger's click applies, taken again here because this
+      // is the one way in that is not a tap on a trigger: a dialog reopened from
+      // here would otherwise sit where the page was scrolled to the last time.
+      if (window.matchMedia('(pointer: coarse)').matches) {
+        dialog.style.position = 'absolute';
+        dialog.style.insetBlockStart = `calc(${Math.round(window.scrollY)}px + var(--s3))`;
+        dialog.style.insetBlockEnd = 'auto';
+      }
       dialog.showModal();
     }
     loadPanel(harness);
