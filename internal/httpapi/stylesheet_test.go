@@ -362,6 +362,27 @@ func TestTheFocusRingSurvives(t *testing.T) {
 	}
 }
 
+// TestTheDialogBodyLeavesRoomForTheFocusRing holds the ring whole inside the
+// create dialog. The body scrolls, a box that scrolls on one axis clips on both,
+// and a field is as wide as the body: without room the ring around a focused
+// field is drawn with no left edge. The room is the ring's own two tokens, and
+// the margin returns it so the form does not move.
+func TestTheDialogBodyLeavesRoomForTheFocusRing(t *testing.T) {
+	t.Parallel()
+
+	body := blockFor(t, stylesheet(t), ".modal-body")
+	const room = "calc(var(--focus-width) + var(--focus-offset))"
+	for _, want := range []string{
+		"overflow-y: auto",
+		"padding: " + room,
+		"margin: calc((var(--focus-width) + var(--focus-offset)) * -1)",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf(".modal-body does not set %q, so a focused field's ring is clipped by the scroll box: %q", want, body)
+		}
+	}
+}
+
 // TestTheDashboardHasExactlyOneBreakpoint holds the number as well as the
 // value. Two breakpoints is one more than one operator on a laptop and a phone
 // needs, and each additional one is a layout nobody looks at until it is wrong.
