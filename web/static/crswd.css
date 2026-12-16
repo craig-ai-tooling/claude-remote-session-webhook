@@ -776,10 +776,24 @@ body {
    true rather than decorative: a flex item's automatic minimum is its content,
    so without it the form refuses to shrink, the dialog grows past the viewport,
    and the close control leaves the screen — which is the failure this whole
-   arrangement exists to prevent. */
+   arrangement exists to prevent.
+
+   The padding is the focus ring's room, and the negative margin gives the same
+   width back so nothing inside moves. A box that scrolls on one axis clips on
+   both, and a field is as wide as this box, so the ring around a focused field
+   lost its whole left edge: three sides of a rectangle, on the two controls an
+   operator types into. Both lengths are the ring's own tokens, so a wider ring
+   is still a whole one.
+
+   `overscroll-behavior: contain` because a scroll that reaches the end of the
+   form otherwise carries on into the fleet behind it, which the dialog has made
+   inert and the operator cannot see moving. */
 .modal-body {
   min-block-size: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(var(--focus-width) + var(--focus-offset));
+  margin: calc((var(--focus-width) + var(--focus-offset)) * -1);
 }
 
 /* The two ways out, on a row. Cancel first and submit last, so the tab order
