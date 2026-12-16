@@ -1593,6 +1593,14 @@
 
   const openDialog = (harness) => {
     if (!dialog.open) {
+      // The same pin the trigger's click applies, taken again here because this
+      // is the one way in that is not a tap on a trigger: a dialog reopened from
+      // here would otherwise sit where the page was scrolled to the last time.
+      if (window.matchMedia('(pointer: coarse)').matches) {
+        dialog.style.position = 'absolute';
+        dialog.style.insetBlockStart = `calc(${Math.round(window.scrollY)}px + var(--s3))`;
+        dialog.style.insetBlockEnd = 'auto';
+      }
       dialog.showModal();
     }
     loadPanel(harness);
