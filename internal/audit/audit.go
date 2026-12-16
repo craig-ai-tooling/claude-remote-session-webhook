@@ -208,6 +208,18 @@ const (
 	// is what an audit trail is for.
 	ActionSettingsEdit Action = "settings.edit"
 
+	// ActionConnectorKill is the local connector's kill switch turned on or off
+	// from the settings page (spec 023). The record's session field carries the
+	// word `kill_on` or `kill_off`, a constant, and never anything the connector
+	// answered.
+	ActionConnectorKill Action = "connector.kill"
+
+	// ActionConnectorSettings is the local connector's integer settings changed
+	// from the settings page (spec 023). The record's session field lists the
+	// keys changed with the numbers they were changed to, `key=value` and
+	// comma-separated. Neither the shared secret nor a signature is ever near it.
+	ActionConnectorSettings Action = "connector.settings"
+
 	// ActionSessionMode is a session's mode changed, or refused, from the
 	// dashboard (T019, contracts/session-mode.md).
 	//

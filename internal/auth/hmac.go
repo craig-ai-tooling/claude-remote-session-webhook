@@ -258,6 +258,15 @@ func (a *Authenticator) readBody(r *http.Request) ([]byte, error) {
 // the header, so one instant has exactly one signed spelling and a padded or
 // signed variant cannot become a second valid form of the same request.
 func (a *Authenticator) sign(method, path string, timestamp int64, body []byte) (string, error) {
+	return Sign(a.secret, method, path, timestamp, body)
+}
+
+// Sign is the signing half of the scheme, for a client of this daemon's own
+// scheme that is not this daemon's verifier: the dashboard's connector client
+// (spec 023) signs requests to a local companion service with exactly the MAC
+// Verify checks. It is one function rather than a copy beside the client
+// because a second copy of a signature scheme is free to be the weaker one.
+func Sign(secret []byte, method, path string, timestamp int64, body []byte) (string, error) {
 	payload := make([]byte, 0, len(method)+len(path)+2*len(fieldSeparator)+len(payloadSeparator)+len(body)+20)
 	payload = append(payload, method...)
 	payload = append(payload, fieldSeparator...)
@@ -267,7 +276,7 @@ func (a *Authenticator) sign(method, path string, timestamp int64, body []byte) 
 	payload = append(payload, payloadSeparator...)
 	payload = append(payload, body...)
 
-	mac := hmac.New(sha256.New, a.secret)
+	mac := hmac.New(sha256.New, secret)
 	// hash.Hash documents that Write never returns an error. errcheck is
 	// configured to take nothing on trust, and the honest response to a
 	// signature that could not be computed is to deny — so the impossible case

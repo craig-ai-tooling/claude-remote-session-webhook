@@ -35,6 +35,9 @@ var spelledOutcomes = []outcome{
 	"update-not-fetched", "update-unverified", "update-refused",
 	"restart-unconfirmed", "restart-refused",
 	"setting-written", "setting-refused", "setting-unchanged",
+	// The Connector section's six (spec 023).
+	"connector-killed", "connector-resumed", "connector-saved",
+	"connector-unchanged", "connector-unreachable", "connector-refused",
 	// The continue action's five (spec 013).
 	"continued", "continue-unconfirmed", "continue-not-running", "continue-busy", "continue-failed",
 	// The reflow action's three (#120). Three rather than five because a column

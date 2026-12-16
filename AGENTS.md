@@ -16,7 +16,7 @@ A self-hosted Go daemon that starts and drives Claude Code sessions on the owner
 | Path | What lives here |
 |---|---|
 | `cmd/crswd/` | Daemon entrypoint and wiring, plus the `setup`, `config check`, `config migrate` and `keygen` subcommands |
-| `internal/` | All real logic: `access`, `audit`, `auth`, `buildinfo`, `claudeauth`, `config`, `httpapi`, `loginrelay`, `release`, `session`, `tmuxctl`, `updater` |
+| `internal/` | All real logic: `access`, `audit`, `auth`, `buildinfo`, `claudeauth`, `config`, `connector`, `httpapi`, `loginrelay`, `release`, `session`, `tmuxctl`, `updater` |
 | `internal/**/*_test.go` | Tests, colocated with the package they cover |
 | `web/` | Templates, CSS, hand-written JS — embedded via `go:embed`. No npm, no framework, **no htmx** |
 | `deploy/` | systemd unit, Cloudflare Tunnel config, the `crswd-api` shell client |

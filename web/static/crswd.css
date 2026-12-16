@@ -809,8 +809,13 @@ body {
 
 /* Fields stacked with the control last, so the tab order follows the visual
    order (the accessibility floor) without anything here setting one. Items are
-   start-aligned so the submit is its own width rather than the panel's. */
-.create-form {
+   start-aligned so the submit is its own width rather than the panel's.
+
+   .connector-form is the settings page's Connector section (spec 023) and wants
+   exactly this arrangement for its number entries, so it shares the rule rather
+   than restating it. */
+.create-form,
+.connector-form {
   display: grid;
   justify-items: start;
   gap: var(--s3);

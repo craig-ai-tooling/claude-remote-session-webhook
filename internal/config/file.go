@@ -219,6 +219,7 @@ func Vars() []string {
 		EnvOIDCSessionMax,
 		EnvMaxStreams,
 		EnvPaneBound,
+		EnvConnectorURL,
 		EnvStartCommand,
 		EnvStartCommands,
 		EnvRemoteControlCommand,

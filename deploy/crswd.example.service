@@ -85,6 +85,9 @@ StandardError=journal
 # config file or the env file, and never in an `Environment=` line. The door is
 # for a LAN or your own proxy, and cannot be combined with the Access values.
 #
+# CRSW_CONNECTOR_URL points the settings page at a local companion service such
+# as crswd-mcp. It is loopback only and belongs in the config file or env file.
+#
 # Optional, and the leading `-` is what makes it so. The configuration file at
 # %h/.config/crswd/config is what install.sh writes and what an operator edits;
 # this env file predates it and is kept only so a deployment that still has one
