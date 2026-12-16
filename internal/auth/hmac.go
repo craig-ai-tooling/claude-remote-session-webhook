@@ -267,22 +267,23 @@ func (a *Authenticator) sign(method, path string, timestamp int64, body []byte) 
 // Verify checks. It is one function rather than a copy beside the client
 // because a second copy of a signature scheme is free to be the weaker one.
 func Sign(secret []byte, method, path string, timestamp int64, body []byte) (string, error) {
-	payload := make([]byte, 0, len(method)+len(path)+2*len(fieldSeparator)+len(payloadSeparator)+len(body)+20)
-	payload = append(payload, method...)
-	payload = append(payload, fieldSeparator...)
-	payload = append(payload, path...)
-	payload = append(payload, fieldSeparator...)
-	payload = strconv.AppendInt(payload, timestamp, 10)
-	payload = append(payload, payloadSeparator...)
-	payload = append(payload, body...)
-
+	// Written piece by piece into the MAC rather than joined first: the bytes
+	// hashed are the same, and no buffer is sized from lengths a caller chose.
+	var stamp [20]byte
 	mac := hmac.New(sha256.New, secret)
-	// hash.Hash documents that Write never returns an error. errcheck is
-	// configured to take nothing on trust, and the honest response to a
-	// signature that could not be computed is to deny — so the impossible case
-	// is returned rather than discarded.
-	if _, err := mac.Write(payload); err != nil {
-		return "", errUnsignable
+	for _, part := range [][]byte{
+		[]byte(method), []byte(fieldSeparator),
+		[]byte(path), []byte(fieldSeparator),
+		strconv.AppendInt(stamp[:0], timestamp, 10), []byte(payloadSeparator),
+		body,
+	} {
+		// hash.Hash documents that Write never returns an error. errcheck is
+		// configured to take nothing on trust, and the honest response to a
+		// signature that could not be computed is to deny — so the impossible
+		// case is returned rather than discarded.
+		if _, err := mac.Write(part); err != nil {
+			return "", errUnsignable
+		}
 	}
 	return signaturePrefix + hex.EncodeToString(mac.Sum(nil)), nil
 }
