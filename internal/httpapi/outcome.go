@@ -106,6 +106,16 @@ const (
 	outcomeSettingWritten outcome = "setting-written"
 	outcomeSettingRefused outcome = "setting-refused"
 
+	// The Connector section's six (spec 023). None carries the connector's own
+	// words: the closed vocabulary is what keeps a misbehaving connector from
+	// choosing what this page says.
+	outcomeConnectorKilled      outcome = "connector-killed"
+	outcomeConnectorResumed     outcome = "connector-resumed"
+	outcomeConnectorSaved       outcome = "connector-saved"
+	outcomeConnectorUnchanged   outcome = "connector-unchanged"
+	outcomeConnectorUnreachable outcome = "connector-unreachable"
+	outcomeConnectorRefused     outcome = "connector-refused"
+
 	outcomeBadName         outcome = "bad-name"
 	outcomeBadWorkDir      outcome = "bad-work-dir"
 	outcomeBadStartCommand outcome = "bad-start-command"
@@ -372,6 +382,25 @@ var banners = map[outcome]outcomeView{
 		// the same either way: look at the file. Naming which would mean naming
 		// the value or the error, and neither is this banner's to carry.
 		Message: "That setting was not written. The configuration was left exactly as it was.",
+	},
+
+	outcomeConnectorKilled: {
+		Message: "The connector's kill switch is on. It refuses starts and messages until it is turned off.",
+	},
+	outcomeConnectorResumed: {
+		Message: "The connector's kill switch is off. It accepts starts and messages again.",
+	},
+	outcomeConnectorSaved: {
+		Message: "The connector accepted the new values.",
+	},
+	outcomeConnectorUnchanged: {
+		Message: "Nothing was changed, so nothing was sent to the connector.",
+	},
+	outcomeConnectorUnreachable: {
+		Message: "The connector did not answer, so nothing was changed.",
+	},
+	outcomeConnectorRefused: {
+		Message: "The connector was not changed. A value was outside what the connector allows, or the connector refused it.",
 	},
 
 	outcomeBadName: {

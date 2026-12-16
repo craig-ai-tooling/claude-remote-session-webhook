@@ -276,6 +276,12 @@ version = 1
 # Default: 200.
 # pane_bound = 200
 
+# Where a local connector (crswd-mcp) serves its admin surface, so the settings
+# page can show and change it. Loopback only: http://127.0.0.1:PORT,
+# http://localhost:PORT or http://[::1]:PORT, no path. Default: none, and the
+# Connector section is not drawn.
+# connector_url = http://127.0.0.1:8770
+
 
 # --- What the daemon types into a new session's shell. ---
 #

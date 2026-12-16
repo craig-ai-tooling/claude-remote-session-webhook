@@ -29,7 +29,9 @@
   and the forms they exist for. Four routes receive them: POST /settings/edit for
   one configuration key, POST /dashboard/update for the binary,
   POST /dashboard/restart for the process running it, and POST /logout for this
-  browser's own sign-in, on the daemons that have one. `GET /settings` is still the
+  browser's own sign-in, on the daemons that have one. A daemon that names a local
+  connector also has POST /settings/connector/kill and POST /settings/connector/save,
+  for the Connector section (spec 023). `GET /settings` is still the
   only verb registered on this path itself, which is why the header's link to it is
   a link to a page and nothing more.
 
@@ -106,6 +108,11 @@
 <ul class="settings-menu-list">
 <li><a class="settings-menu-link" href="/settings?section=Updates"{{ if eq .Shown "Updates" }} aria-current="page"{{ end }}>Updates</a></li>
 {{/*
+  Connector, only on a daemon that names one (spec 023). .Connector is nil
+  otherwise, and nil is the whole of "not rendered": the entry and the section
+  both ask it and nothing else.
+*/}}{{ if .Connector }}<li><a class="settings-menu-link" href="/settings?section=Connector"{{ if eq .Shown "Connector" }} aria-current="page"{{ end }}>Connector</a></li>
+{{ end }}{{/*
   Sign-in lived here as a menu entry until spec 015, which moved that panel
   behind the header's own auth control on every page — reachable without first
   finding this menu, and updated far more often than a settings page is
@@ -323,6 +330,53 @@
 <p class="update-caution">This stops this daemon and starts it again, running the binary already installed. Sessions survive it: they are tmux windows on this host rather than children of this process.</p>
 </form>
 </section>{{ end }}{{ end }}{{ end }}
+
+{{/*
+  The Connector section (spec 023): a local companion service, in practice
+  crswd-mcp, that starts sessions on this daemon's behalf and serves a small
+  admin surface on loopback. It acts rather than describes, like Updates, so it
+  is placed by the template and not derived from a group of keys.
+
+  It is vocabulary this design system already has and nothing else. The facts are
+  the same two-term list the versions are in. The kill switch is one plain
+  .button form offering the opposite of the state the connector reported, because
+  exactly one primary belongs to a view and .button-danger is for an action that
+  ends an unsandboxed shell, which this does not.
+  The settings form is the create form's stack (.connector-form, which shares .create-form's rule) of .field /
+  .field-label / .field-input, so a number entry is dressed, sized and
+  zoom-proofed on a touch pointer by the rules that already do it for a text one.
+
+  Everything the connector said is text here, never markup: the name, each label
+  and every number were checked in Go (internal/connector) and are escaped again
+  by this template. The min and max on an input are the connector's own bounds,
+  and are a convenience only: the route checks every value against a fresh read.
+
+  When the connector does not answer the section is one sentence and no form. A
+  control certain to be refused is not offered.
+*/}}{{ if eq .Shown "Connector" }}{{ with .Connector }}<section class="settings-section">
+<h2 class="settings-title">Connector</h2>
+{{ if .Reachable }}<dl class="version-facts">
+<dt>Connector</dt><dd>{{ .Name }}</dd>
+<dt>Kill switch</dt><dd>{{ if .Kill }}on, starts and messages are refused{{ else }}off{{ end }}</dd>
+<dt>Live sign-ins</dt><dd>{{ .SignIns }}</dd>
+<dt>Open sessions</dt><dd>{{ .OpenSessions }}</dd>
+</dl>
+<form class="connector-form" method="post" action="/settings/connector/kill">
+<input type="hidden" name="crsw_page_token" value="{{ .Token }}">
+{{ if .Kill }}<input type="hidden" name="state" value="off">
+<button class="button" type="submit">Turn the kill switch off</button>{{ else }}<input type="hidden" name="state" value="on">
+<button class="button" type="submit">Turn the kill switch on</button>{{ end }}
+</form>
+{{ if .Settings }}<form class="connector-form" method="post" action="/settings/connector/save">
+<input type="hidden" name="crsw_page_token" value="{{ .Token }}">
+{{ range .Settings }}<div class="field">
+<label class="field-label" for="connector-{{ .Key }}">{{ .Label }}</label>
+<input type="hidden" name="was.{{ .Key }}" value="{{ .Value }}">
+<input class="field-input" id="connector-{{ .Key }}" type="number" name="value.{{ .Key }}" value="{{ .Value }}" min="{{ .Min }}" max="{{ .Max }}" step="1" inputmode="numeric" required>
+</div>
+{{ end }}<button class="button" type="submit">Save</button>
+</form>{{ end }}{{ else }}<p>The connector is not answering, so there is nothing to show or change here.</p>{{ end }}
+</section>{{ end }}{{ end }}
 
 {{/*
   Sign-in — Claude Code's own login, relayed — lived here as a section until

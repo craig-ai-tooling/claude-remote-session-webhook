@@ -903,6 +903,7 @@ stands in for the permission prompt that is gone.
 | `CRSW_OIDC_REQUIRED_AMR` | no | none | Comma-separated authentication methods a sign-in must all carry, such as `passkey`. A token outside `[a-z0-9_-]` refuses |
 | `CRSW_OIDC_SESSION_MAX` | no | `12h` | The longest one sign-in lasts, from `5m` to `24h` |
 | `CRSW_MAX_STREAMS` | no | `10` | Live output streams open at once. Below 1 refuses |
+| `CRSW_CONNECTOR_URL` | no | none | Where a local connector such as crswd-mcp serves its admin surface. Empty draws no Connector section on the settings page. Must be `http://127.0.0.1:PORT`, `http://localhost:PORT` or `http://[::1]:PORT`; any other host, `https`, a path, a query, credentials or a missing port refuses |
 | `CRSW_PANE_BOUND` | no | `200` | The largest screen a pane capture may return, in lines. A capture past it is refused, never shortened |
 | `CRSW_START_COMMAND` | no | `claude --dangerously-skip-permissions` | The command line bound to the name `default`. Empty, or carrying a `;` or a control character, refuses |
 | `CRSW_START_COMMANDS` | no | empty — only `default` | The named set a create may choose from, `name=command` pairs separated by commas. An entry that is empty, is not `name=command`, repeats a name, names one outside `[a-z0-9-]`, re-defines `default` alongside `CRSW_START_COMMAND`, or carries a command the rule above refuses, refuses |

@@ -147,6 +147,11 @@ type settingsView struct {
 	// network at all.
 	Update *updatePanel
 
+	// Connector is the Connector section (spec 023). Nil when the daemon has no
+	// connector configured, which is the whole of "the section is not rendered":
+	// the menu entry and the section both ask this and nothing else.
+	Connector *connectorPanel
+
 	// Outcome is what the action that redirected here did, or nil.
 	//
 	// The fleet has had one since T014; this page gained one when the sign-in
@@ -558,6 +563,8 @@ func settingValue(cfg *config.Config, name string) (value string, known bool) {
 		return strconv.Itoa(cfg.MaxStreams), true
 	case config.EnvPaneBound:
 		return strconv.Itoa(cfg.PaneBound), true
+	case config.EnvConnectorURL:
+		return cfg.ConnectorURL, true
 	case config.EnvStartCommand:
 		// The command bound to the default name, which is what this variable
 		// sets and what a create that asks for nothing in particular runs.
@@ -682,7 +689,14 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	// layer 1 this server was actually built with. See doorSentence.
 	sections := sectioned(rows, doorFactsOf(s.browser))
 	editToken, _ := s.mintPageToken(r, operator)
-	shown := shownSection(r.URL.Query().Get(querySection), sections)
+	asked := r.URL.Query().Get(querySection)
+	shown := shownSection(asked, sections)
+	// The Connector section is not a group of keys, so shownSection does not know
+	// it, and it is chosen only when it exists: a link kept from a daemon that had
+	// a connector falls through to the default on one that has none.
+	if asked == sectionConnector && s.connectorOffered() {
+		shown = sectionConnector
+	}
 	s.renderPage(w, r, http.StatusOK, "settings", settingsView{
 		Operator:   operator,
 		Header:     s.headerFor(operator),
@@ -692,6 +706,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		Token:      editToken,
 		ConfigFile: s.cfg.FilePath,
 		Update:     s.updatePanelFor(r, operator),
+		Connector:  s.connectorPanelFor(r, operator, shown == sectionConnector),
 		Outcome:    bannerFor(r.URL.Query().Get(queryOutcome)),
 	})
 }
@@ -754,6 +769,7 @@ func settingSectionOf(key string) string {
 		"start_command", "start_commands", "remote_control_command", "session_environment",
 		"session_lifetime", "session_lifetime_max",
 		"max_sessions", "max_streams", "create_rate_per_min", "max_body_bytes", "pane_bound",
+		"connector_url",
 		"destroy_on_shutdown", "execution_mode":
 		return sectionGeneral
 	default:

@@ -82,7 +82,8 @@ built. A new partial follows that, not the sketch.
 
 ### The settings page
 
-Three sections — **General**, **Network**, **Updates** — and a fourth,
+Three sections — **General**, **Network**, **Updates** — a fifth, **Connector**, on a daemon that
+sets `connector_url` and nowhere else (below), and a fourth,
 "Not yet classified", which exists so a key can never vanish and is expected to
 be empty. `TestNoSettingIsUnclassified` keeps it that way.
 
@@ -192,6 +193,22 @@ everything else here — this daemon prints it and never runs it.
 
 No rain sits behind it: the effect is permitted behind the header and in the empty
 state and nowhere else, and a table of values is content being read.
+
+**The Connector section (spec 023) manages a local companion service over loopback
+and adds no class and no button style.** It is drawn only when `connector_url` is
+set, and not in kubernetes mode; `settingsView.Connector` is nil otherwise and the
+menu entry and the section both ask only that. It shows the connector's facts in
+the same two-term `.version-facts` list the versions use, the kill switch as one
+plain `.button` form for the opposite of its current state (exactly one primary per view, and `.button-danger` is for an
+action that ends an unsandboxed shell), and one form of `.field` / `.field-label` /
+`.field-input` with `type="number"` for the integer settings the connector reports.
+That form is `.connector-form`, which shares `.create-form`'s rule: fields stacked
+with the control last. The inputs are covered by the existing `.field-input` rule in
+the `@media (pointer: coarse)` block, so nothing was added there. The connector is
+asked only when this section is the one shown, with a 3 s cap, so a slow connector
+costs its own section and nothing else; a connector that does not answer is one
+sentence and no form. Everything the connector sends is validated in
+`internal/connector` and escaped again by the template.
 
 #### The section menu
 

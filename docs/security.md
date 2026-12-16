@@ -767,6 +767,36 @@ and `--dangerously-bypass-hook-trust` (hooks run without review). The daemon add
 Put them in the `codex` entry of `start_commands` if you want unattended sessions, with the
 same consequences as for Claude: a request that passes auth runs code on this host unsandboxed.
 
+## The local connector (spec 023)
+
+`connector_url` names a companion service on this host, in practice crswd-mcp, that
+the settings page can read and change. It is the one place this daemon makes an
+outbound request on behalf of a browser, so the rules are written down:
+
+- **Loopback only, enforced twice.** The loader refuses anything but `http://`
+  with host exactly `127.0.0.1`, `localhost` or `[::1]`, an explicit port and no
+  path, query, fragment or userinfo, and `internal/connector` holds the same rule
+  (`config.ParseConnectorURL`) when it builds the client. The target can never be
+  off-host, which is what makes sending it a signature safe.
+- **The secret is never sent.** Requests carry an HMAC over `METHOD\nPATH\nTIMESTAMP.body`
+  made with `auth.Sign`, the one function that also builds the MAC this daemon
+  verifies. The timestamp only ever moves forward within a client, because the
+  connector refuses a signature it has already seen and two bodiless GETs in one
+  second sign identically.
+- **The connector's answer is untrusted input.** 3 s timeout, no redirect followed,
+  no proxy from the environment, a 64 KiB cap, strict JSON, and every field checked
+  (at most 16 settings, key pattern, label length, `min <= value <= max`). A failure
+  is a sentinel error that carries no secret, signature, address or response byte.
+- **Both routes are actions.** `POST /settings/connector/kill` and
+  `POST /settings/connector/save` go through `handleAction`, so layer 1, the
+  cross-site check, the page token and the body cap are inherited and tested. The
+  save re-reads the connector's state and checks every submitted value against the
+  bounds in that read, never against what the form said, before anything is sent.
+- **Audit.** `connector.kill` (the record's session field is `kill_on` or
+  `kill_off`) and `connector.settings` (`key=value` pairs, sorted). Neither carries
+  a secret, a signature or anything the connector said. The signed-in address is
+  sent to the connector as `X-CRSW-Actor` so its own log can say who pressed it.
+
 ## Rate limiting & audit
 
 - Per-caller rate limit on session creation. Spawning Claude sessions is expensive
@@ -818,6 +848,7 @@ same consequences as for Claude: a request that passes auth runs code on this ho
 - [ ] No secret value on any rendered page — swept across every route, not reasoned about
 - [ ] No new dependency without justification, and the root `go.sum` still absent
 - [ ] No `Access-Control-Allow-*` on any route, either door — swept, not assumed
+- [ ] Connector: `connector_url` is loopback only, the secret is never sent, and the answer is size-capped and validated
 - [ ] OIDC: routes registered only from a built OIDC door, and never beside Access
 - [ ] OIDC: every ID token and attempt check has a test that fails without it
 - [ ] OIDC: outbound calls still bounded in time and size, and follow no redirect

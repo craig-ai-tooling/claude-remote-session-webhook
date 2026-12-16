@@ -332,6 +332,11 @@ func TestEmitAcceptsEveryDocumentedAction(t *testing.T) {
 		// Milestone 4's one addition: the read-only settings page.
 		audit.ActionSettingsView: "settings.view",
 
+		// Spec 023's two: the local connector's kill switch and settings, pressed
+		// from the settings page.
+		audit.ActionConnectorKill:     "connector.kill",
+		audit.ActionConnectorSettings: "connector.settings",
+
 		// Milestone 6's: the running daemon asked what version it is, and asked to
 		// become another one.
 		audit.ActionDashboardVersion: "dashboard.version",

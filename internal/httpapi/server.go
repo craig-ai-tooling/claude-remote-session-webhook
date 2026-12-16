@@ -298,6 +298,12 @@ type Server struct {
 	// accident.
 	updates selfUpdate
 
+	// connector is the client for the local companion service the Connector
+	// section manages (spec 023). Nil in every server a test builds, and wired in
+	// New only when the configuration names one, so no test reaches a socket by
+	// accident. The section renders as unreachable with it nil.
+	connector connectorAPI
+
 	// signin is the sign-in relay, and is nil on a daemon that could not build
 	// one — a start command naming no runnable binary is the only way that
 	// happens. Nil is a working daemon whose sign-in panel says so, rather than
@@ -623,6 +629,16 @@ func newWithLayer1(
 	// the check alone.
 	if !cfg.ExecutionMode.Kubernetes() {
 		srv.updates = liveSelfUpdate(cfg.FilePath)
+
+		// The connector client (spec 023), beside the update path and on the same
+		// terms: built here and not in newServer, so a server a test builds
+		// through newServer carries none and cannot reach a loopback port it did
+		// not start. Not in kubernetes mode, where there is no host-local
+		// companion to talk to. The loader has already held the address to
+		// loopback and connector.New holds it again.
+		if srv.connector, err = connectorFromConfig(cfg); err != nil {
+			return nil, err
+		}
 	}
 	return srv, nil
 }
@@ -923,6 +939,8 @@ func newServer(
 	// cross-site gate, the audit record and the ownership check are inherited
 	// rather than restated, which is what keeps one door rather than two.
 	s.handleAction(patternSettingsEdit, audit.ActionSettingsEdit, s.editSetting)
+	// The Connector section's two (spec 023), on the same gate.
+	s.registerConnectorRoutes()
 	// One route per embedded asset, so `/static/` names exactly the files the
 	// binary carries and a path that is not one of them is a path nothing claims
 	// (contracts/dashboard.md's route table; see loadAssets for why a wildcard is

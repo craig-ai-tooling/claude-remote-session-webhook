@@ -279,6 +279,9 @@ func deploymentSpecific() map[string]bool {
 		config.EnvOIDCAllowedEmails:   true,
 		config.EnvOIDCRequiredAMR:     true,
 		config.EnvOIDCSessionMax:      true,
+		// A loopback port is the operator's own, and the unit names it rather
+		// than setting it so the config file stays the one place it is read from.
+		config.EnvConnectorURL: true,
 	}
 }
 

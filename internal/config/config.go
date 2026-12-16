@@ -184,6 +184,12 @@ const (
 
 	EnvMaxStreams = "CRSW_MAX_STREAMS"
 
+	// EnvConnectorURL is where a local companion service, in practice crswd-mcp,
+	// serves its admin surface (spec 023). Empty means no connector and the
+	// settings page draws no Connector section at all. A value is held to
+	// loopback by the loader, so the shared secret can never be pointed off-host.
+	EnvConnectorURL = "CRSW_CONNECTOR_URL"
+
 	// EnvPaneBound is the largest screen a capture may return, in lines (#41,
 	// FR-052). It reaches tmuxctl.NewExec, and tmuxctl.Exec.CapturePane is where
 	// it is relied upon and stated.
@@ -694,6 +700,11 @@ type Config struct {
 	// a browser can hold open indefinitely.
 	MaxStreams int
 
+	// ConnectorURL is the loopback address of the local connector's admin
+	// surface, or empty for none. It holds no secret: the shared secret signs
+	// requests to it and is never part of the address.
+	ConnectorURL string
+
 	// PaneBound is how many lines of screen a capture may return, handed to
 	// tmuxctl.NewExec at wiring time. Read tmuxctl.Exec.CapturePane for what a
 	// larger one means and why it is refused rather than shortened.
@@ -762,10 +773,10 @@ func (c Config) String() string {
 	if len(c.OIDCClientSecret) > 0 {
 		oidcSecret = "<redacted>"
 	}
-	return fmt.Sprintf("config{shared_secret:<redacted> roots:%v listen:%q max_sessions:%d create_rate_per_min:%d max_body_bytes:%d access_enabled:%t access_team_domain:%q access_aud:%q allowed_emails:%d dashboard_password:%s max_streams:%d start_commands:%v oidc_issuer:%q oidc_client_id:%q oidc_client_secret:%s oidc_redirect_url:%q oidc_name:%q oidc_allowed_subjects:%d oidc_allowed_emails:%d}",
+	return fmt.Sprintf("config{shared_secret:<redacted> roots:%v listen:%q max_sessions:%d create_rate_per_min:%d max_body_bytes:%d access_enabled:%t access_team_domain:%q access_aud:%q allowed_emails:%d dashboard_password:%s max_streams:%d connector_url:%q start_commands:%v oidc_issuer:%q oidc_client_id:%q oidc_client_secret:%s oidc_redirect_url:%q oidc_name:%q oidc_allowed_subjects:%d oidc_allowed_emails:%d}",
 		c.Roots, c.Listen, c.MaxSessions, c.CreateRatePerMin, c.MaxBodyBytes,
 		c.AccessEnabled, c.AccessTeamDomain, c.AccessAUD, len(c.AccessAllowedEmails),
-		password, c.MaxStreams, c.StartCommands,
+		password, c.MaxStreams, c.ConnectorURL, c.StartCommands,
 		c.OIDCIssuer, c.OIDCClientID, oidcSecret, c.OIDCRedirectURL, c.OIDCName,
 		len(c.OIDCAllowedSubjects), len(c.OIDCAllowedEmails))
 }
@@ -971,6 +982,10 @@ func loadWith(getenv func(string) string, file *File, warn io.Writer, o loadOpti
 	if err != nil {
 		return nil, err
 	}
+	connectorURL, err := loadConnectorURL(getenv)
+	if err != nil {
+		return nil, err
+	}
 	accessEnabled, err := loadBool(getenv, EnvAccessEnabled)
 	if err != nil {
 		return nil, err
@@ -1059,6 +1074,7 @@ func loadWith(getenv func(string) string, file *File, warn io.Writer, o loadOpti
 		OIDCRequiredAMR:     oidc.requiredAMR,
 		OIDCSessionMax:      oidc.sessionMax,
 		MaxStreams:          maxStreams,
+		ConnectorURL:        connectorURL,
 		PaneBound:           paneBound,
 		SessionLifetime:     lifetime,
 		SessionLifetimeMax:  lifetimeMax,
