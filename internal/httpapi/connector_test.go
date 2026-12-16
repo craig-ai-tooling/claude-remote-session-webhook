@@ -210,7 +210,6 @@ func TestTheConnectorSectionShowsWhatTheConnectorReports(t *testing.T) {
 		`<dt>Live sign-ins</dt><dd>2</dd>`,
 		`<dt>Open sessions</dt><dd>3</dd>`,
 		`action="/settings/connector/kill"`,
-		`name="state" value="on"`,
 		`name="state" value="off"`,
 		`action="/settings/connector/save"`,
 		`<label class="field-label" for="connector-max_sessions">Open sessions at once</label>`,
@@ -222,8 +221,13 @@ func TestTheConnectorSectionShowsWhatTheConnectorReports(t *testing.T) {
 			t.Errorf("the section does not carry %q:\n%s", want, page)
 		}
 	}
-	if strings.Count(page, `name="`+fieldPageToken+`"`) != 3 {
-		t.Errorf("want a page token in each of the three forms:\n%s", page)
+	// One switch, offering the opposite of what the connector reported: a button
+	// that would change nothing is not drawn.
+	if strings.Contains(page, `name="state" value="on"`) {
+		t.Errorf("the kill switch is on and the page still offers to turn it on:\n%s", page)
+	}
+	if strings.Count(page, `name="`+fieldPageToken+`"`) != 2 {
+		t.Errorf("want a page token in each of the two forms:\n%s", page)
 	}
 	if strings.Contains(page, "button-primary") || strings.Contains(page, "button-danger") {
 		t.Error("the section borrowed a variant it has no claim to")

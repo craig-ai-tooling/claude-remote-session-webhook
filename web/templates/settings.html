@@ -338,9 +338,10 @@
   is placed by the template and not derived from a group of keys.
 
   It is vocabulary this design system already has and nothing else. The facts are
-  the same two-term list the versions are in. The kill switch is two plain
-  .button forms, because exactly one primary belongs to a view and .button-danger
-  is for an action that ends an unsandboxed shell, which neither of these does.
+  the same two-term list the versions are in. The kill switch is one plain
+  .button form offering the opposite of the state the connector reported, because
+  exactly one primary belongs to a view and .button-danger is for an action that
+  ends an unsandboxed shell, which this does not.
   The settings form is the create form's stack (.connector-form, which shares .create-form's rule) of .field /
   .field-label / .field-input, so a number entry is dressed, sized and
   zoom-proofed on a touch pointer by the rules that already do it for a text one.
@@ -360,15 +361,11 @@
 <dt>Live sign-ins</dt><dd>{{ .SignIns }}</dd>
 <dt>Open sessions</dt><dd>{{ .OpenSessions }}</dd>
 </dl>
-<form method="post" action="/settings/connector/kill">
+<form class="connector-form" method="post" action="/settings/connector/kill">
 <input type="hidden" name="crsw_page_token" value="{{ .Token }}">
-<input type="hidden" name="state" value="on">
-<button class="button" type="submit">Turn the kill switch on</button>
-</form>
-<form method="post" action="/settings/connector/kill">
-<input type="hidden" name="crsw_page_token" value="{{ .Token }}">
-<input type="hidden" name="state" value="off">
-<button class="button" type="submit">Turn the kill switch off</button>
+{{ if .Kill }}<input type="hidden" name="state" value="off">
+<button class="button" type="submit">Turn the kill switch off</button>{{ else }}<input type="hidden" name="state" value="on">
+<button class="button" type="submit">Turn the kill switch on</button>{{ end }}
 </form>
 {{ if .Settings }}<form class="connector-form" method="post" action="/settings/connector/save">
 <input type="hidden" name="crsw_page_token" value="{{ .Token }}">

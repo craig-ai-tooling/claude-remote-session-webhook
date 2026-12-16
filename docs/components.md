@@ -198,8 +198,8 @@ state and nowhere else, and a table of values is content being read.
 and adds no class and no button style.** It is drawn only when `connector_url` is
 set, and not in kubernetes mode; `settingsView.Connector` is nil otherwise and the
 menu entry and the section both ask only that. It shows the connector's facts in
-the same two-term `.version-facts` list the versions use, the kill switch as two
-plain `.button` forms (exactly one primary per view, and `.button-danger` is for an
+the same two-term `.version-facts` list the versions use, the kill switch as one
+plain `.button` form for the opposite of its current state (exactly one primary per view, and `.button-danger` is for an
 action that ends an unsandboxed shell), and one form of `.field` / `.field-label` /
 `.field-input` with `type="number"` for the integer settings the connector reports.
 That form is `.connector-form`, which shares `.create-form`'s rule: fields stacked
