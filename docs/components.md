@@ -40,7 +40,7 @@ These exist. Use them.
 | Session card | `partials/session-card.html` | One session in the list, with its action row |
 | Status pill | `partials/status-pill.html` | Session state, everywhere it appears |
 | Pane viewer | `partials/pane.html` | Live terminal output |
-| Create form | `partials/create-form.html` | The one control that starts a session: a **New session** trigger on the fleet, and a modal dialog holding the form — name, the working-directory picker, the Runtime radio group (only where Codex is offered), the remote-control switch |
+| Create form | `partials/create-form.html` | The one control that starts a session: a **New session** trigger in the fleet bar above the cards (end of the summary row; a full-width row under it on a narrow viewport), and a modal dialog holding the form — name, the working-directory picker, the Runtime radio group (only where Codex is offered), the remote-control switch |
 | Page token | `partials/page-token.html` | The hidden field **every** mutating form carries |
 | Empty state | `partials/empty.html` | Full-strength rain field + one sans-serif explanation |
 | Rain canvas | `partials/rain.html` | `<canvas class="rain">` — header and empty state only |
