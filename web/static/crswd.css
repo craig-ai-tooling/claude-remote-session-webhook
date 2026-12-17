@@ -416,9 +416,23 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s3);
-  margin: 0 0 var(--s5);
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* The summary and the New session trigger on one line, the trigger at the far
+   end. Two tracks: the summary has what the trigger leaves and wraps its pills
+   inside it. `.create` below names the second track, which keeps the trigger at
+   the end when the summary is hidden and it is the only thing in the bar. On a
+   narrow viewport the bar is one track and the trigger is a full-width row under
+   the summary, because the summary's two columns need the whole line. */
+.fleet-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  margin-block-end: var(--s5);
 }
 
 .summary-state {
@@ -619,11 +633,10 @@ body {
    whole form standing open on the fleet. It holds one button now (milestone 11),
    and a panel around a single control is a box drawn for its own sake.
 
-   It sits after the fleet, which is the same argument that puts the summary
-   before the grid: a dashboard is scanned for what is running on this host
-   before it is read for what to do next. */
+   It sits at the end of the fleet bar, above the grid, so it is on the first
+   screen however many sessions there are. */
 .create {
-  margin-block-start: var(--s5);
+  grid-column: 2;
 }
 
 /* The dialog (docs/components.md's Modal).
@@ -2103,6 +2116,18 @@ button.pill:hover {
   .summary {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fleet-bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .create {
+    grid-column: 1;
+  }
+
+  .create > .button {
+    inline-size: 100%;
   }
 
   .brand-tag {
