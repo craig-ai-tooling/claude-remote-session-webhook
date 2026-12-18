@@ -173,6 +173,7 @@ var reachedStatus = map[Route]int{
 	{Method: http.MethodDelete, Pattern: "/sessions/{id}"}:      http.StatusOK,
 	{Method: http.MethodPost, Pattern: "/sessions/{id}/prompt"}: http.StatusAccepted,
 	{Method: http.MethodGet, Pattern: "/sessions/{id}/output"}:  http.StatusOK,
+	{Method: http.MethodGet, Pattern: "/status"}:                http.StatusOK,
 }
 
 // created is one drive of POST /sessions through the whole stack — signature,

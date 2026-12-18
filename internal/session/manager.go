@@ -1081,6 +1081,18 @@ func (m *Manager) View(id string, owner auth.CallerID) (Session, error) {
 // contracts/http-api.md names the fields — and the hash is not among them.
 func (m *Manager) List(owner auth.CallerID) []Session { return m.store.List(owner) }
 
+// DisplayCounts is how many sessions the whole host holds in each display state,
+// whatever their owner. It reads the records only, like DisplayState: no pane is
+// captured, no tmux is run, nothing is claimed or changed. Callers that need a
+// per-owner list use List.
+func (m *Manager) DisplayCounts(now time.Time) map[DisplayState]int {
+	counts := map[DisplayState]int{}
+	for _, s := range m.store.snapshot() {
+		counts[s.DisplayState(now)]++
+	}
+	return counts
+}
+
 // ClaimPending mints the credential for every session of the caller's that was
 // adopted and has not been handed one yet, and returns the plaintext keyed by
 // session ID. Each token is returned by exactly one call; a second asks about

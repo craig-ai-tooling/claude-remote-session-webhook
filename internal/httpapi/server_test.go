@@ -74,6 +74,7 @@ func TestNewRegistersExactlyTheContractRoutes(t *testing.T) {
 		{"DELETE", "/sessions/{id}"},
 		{"POST", "/sessions/{id}/prompt"},
 		{"GET", "/sessions/{id}/output"},
+		{"GET", "/status"},
 	}
 
 	got := newTestServer(t, loopbackListen).Routes()
@@ -146,7 +147,6 @@ func TestNoRouteOutsideTheContractIsServed(t *testing.T) {
 	unserved := []struct{ method, path string }{
 		{"GET", "/healthz"},
 		{"GET", "/health"},
-		{"GET", "/status"},
 		{"GET", "/metrics"},
 		{"GET", "/version"},
 		{"GET", "/debug/pprof/"},
@@ -1571,6 +1571,14 @@ var frozenAnswers = map[Route]frozenAnswer{
 		body: func(sessionFixture) string {
 			return `{"id":"` + frozenSessionID + `","captured_at":"` + frozenCreatedAt +
 				`","text":"$ go test ./...\nok  \tinternal/auth\t0.012s\n"}`
+		},
+	},
+	{Method: http.MethodGet, Pattern: "/status"}: {
+		status: http.StatusOK,
+		body: func(sessionFixture) string {
+			return `{"sessions":{"running":1,"idle":0,"needs_auth":0,"total":1},` +
+				`"logins":[{"name":"claude","status":"unknown","detail":"could not check"}],` +
+				`"overall":"attention","version":"dev"}`
 		},
 	},
 }

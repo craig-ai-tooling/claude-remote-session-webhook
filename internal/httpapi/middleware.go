@@ -65,6 +65,7 @@ var routeActions = map[Route]audit.Action{
 	{http.MethodDelete, "/sessions/{id}"}:      audit.ActionSessionDestroy,
 	{http.MethodPost, "/sessions/{id}/prompt"}: audit.ActionSessionPrompt,
 	{http.MethodGet, "/sessions/{id}/output"}:  audit.ActionSessionOutput,
+	{http.MethodGet, "/status"}:                audit.ActionHostStatus,
 }
 
 // contextKey is unexported and its values are unexported, so nothing outside
