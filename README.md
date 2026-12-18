@@ -1213,6 +1213,24 @@ service token and the policy naming it are steps 7 and 8 of
 there is no edge, so the signature is the whole of it. `deploy/crswd-api` is the
 client, and it is a shell script so that reading it is the documentation.
 
+**`GET /status`** is the one host-wide, read-only route on this door, signed like the
+rest and audited as `host.status`. Unlike `GET /sessions` it is not scoped to the
+caller and it changes nothing: it claims no adopted session's token and captures no
+pane. It names no session, only counts:
+
+```json
+{"sessions":{"running":3,"idle":0,"needs_auth":0,"total":3},
+ "logins":[{"name":"claude","status":"ok","detail":"signed in"}],
+ "overall":"ok","version":"v0.42"}
+```
+
+`status` is `ok`, `attention` (signed out) or `unknown` (could not ask), and
+`overall` is `ok` only when every login is. `codex` appears only on a daemon set up
+to offer it. Logins are read through the same 60 second cache as the dashboard's
+auth pill, so polling costs at most one `auth status` exec a minute. `idle` is
+always 0 (the idle state was withdrawn) and `needs_auth` is read from the session
+record, not from a pane, so it is 0 today; `total` counts every session.
+
 ---
 
 ## Why it is built this way

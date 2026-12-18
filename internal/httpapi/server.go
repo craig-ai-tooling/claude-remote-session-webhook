@@ -107,6 +107,7 @@ var routes = []Route{
 	{http.MethodDelete, "/sessions/{id}"},
 	{http.MethodPost, "/sessions/{id}/prompt"},
 	{http.MethodGet, "/sessions/{id}/output"},
+	{http.MethodGet, "/status"},
 }
 
 // Server is the wiring: the mux, the timeouts, and the loopback listener. It
@@ -1095,6 +1096,8 @@ func (s *Server) handlerFor(r Route) http.HandlerFunc {
 		return s.promptSession
 	case Route{Method: http.MethodGet, Pattern: "/sessions/{id}/output"}:
 		return s.sessionOutput
+	case Route{Method: http.MethodGet, Pattern: "/status"}:
+		return s.hostStatus
 	default:
 		return s.notImplemented
 	}
