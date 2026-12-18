@@ -725,7 +725,7 @@ func TestAnAllowedRequestCarriesTheCallerIntoTheHandler(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/sessions", nil)
 	signRequest(t, req, nil, testTime)
-	s.authenticate(audit.ActionSessionList, probe).ServeHTTP(httptest.NewRecorder(), req)
+	s.authenticate(audit.ActionSessionList, false, probe).ServeHTTP(httptest.NewRecorder(), req)
 
 	if !ok {
 		t.Fatal("the handler found no caller in the request context")
@@ -768,7 +768,7 @@ func TestAHandlerCanAmendTheOneRecord(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/sessions/"+sessionID, nil)
 	signRequest(t, req, nil, testTime)
-	s.authenticate(audit.ActionSessionDetail, probe).ServeHTTP(httptest.NewRecorder(), req)
+	s.authenticate(audit.ActionSessionDetail, false, probe).ServeHTTP(httptest.NewRecorder(), req)
 
 	got := s.only(t)
 	if got["session_id"] != sessionID {
@@ -821,7 +821,7 @@ func TestAHandlerCanAmendTheOneRecordWithARequestID(t *testing.T) {
 
 			req := httptest.NewRequest(http.MethodPost, "/sessions/"+sessionID+"/prompt", nil)
 			signRequest(t, req, nil, testTime)
-			s.authenticate(audit.ActionSessionPrompt, probe).ServeHTTP(httptest.NewRecorder(), req)
+			s.authenticate(audit.ActionSessionPrompt, false, probe).ServeHTTP(httptest.NewRecorder(), req)
 
 			got := s.only(t)
 			if got["request_id"] != tc.want {
@@ -871,7 +871,7 @@ func TestAPanickingHandlerStillProducesARecord(t *testing.T) {
 				t.Error("the panic did not propagate; net/http would not have seen it either")
 			}
 		}()
-		s.authenticate(audit.ActionSessionCreate, boom).ServeHTTP(httptest.NewRecorder(), req)
+		s.authenticate(audit.ActionSessionCreate, false, boom).ServeHTTP(httptest.NewRecorder(), req)
 	}()
 
 	if got := s.only(t); got["action"] != string(audit.ActionSessionCreate) {
@@ -1106,7 +1106,7 @@ func TestTheResolvedSessionReachesTheHandler(t *testing.T) {
 
 	req := scopedRequest(t, planted.ID, issued, testTime)
 	req.SetPathValue(pathValueID, planted.ID)
-	s.authenticate(audit.ActionSessionDetail, s.resolveSession(probe)).ServeHTTP(httptest.NewRecorder(), req)
+	s.authenticate(audit.ActionSessionDetail, false, s.resolveSession(probe)).ServeHTTP(httptest.NewRecorder(), req)
 
 	if !ok {
 		t.Fatal("the handler found no session in the request context")

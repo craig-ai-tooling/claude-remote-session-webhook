@@ -21,6 +21,11 @@ type CallerID string
 // only as good as both sides naming the same thing.
 const CallerOperator CallerID = "operator"
 
+// CallerStatusReader is the identity behind the optional status secret: a
+// caller that may read GET /status and nothing else. Like CallerOperator it is
+// a constant, never configured and never read from the request.
+const CallerStatusReader CallerID = "status-reader"
+
 // Caller is who the daemon decided a verified request came from.
 //
 // Verify returns one only on success, so possessing a *Caller is itself the
@@ -32,6 +37,10 @@ type Caller struct {
 	// carries.
 	ID CallerID
 }
+
+// StatusOnly reports whether this caller's key is the read-only one. The route
+// gate in internal/httpapi asks it; everything else about the caller is the ID.
+func (c *Caller) StatusOnly() bool { return c != nil && c.ID == CallerStatusReader }
 
 // caller names the identity behind the credential this Authenticator holds.
 //

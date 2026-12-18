@@ -780,3 +780,17 @@ restarts fresh, which is the honest outcome when there is nothing to name.
 - [ ] Teardown clears every item above, kill verified
 - [ ] Cross-session isolation test exists and passes
 - [ ] No token, secret, or pane content in any log line
+
+## The read-only status caller
+
+The signed API has one caller by default, `operator`, behind `shared_secret`. Setting
+`status_secret` (at least 32 bytes, different from `shared_secret`, `dashboard_password`
+and `oidc_client_secret`, else startup fails) adds a second, `status-reader`, signing with
+the same scheme under its own key. Its scope is one route: `GET /status`. Any other route
+answers `403 {"error":"forbidden"}` after the signature verified (a bad signature, a stale
+timestamp or a replay is still the uniform 401), before any handler, session resolver or
+rate limiter runs, so it can neither create nor list sessions nor claim an adopted
+session's token. The route table decides: a route added later is closed to this key until
+it is named in `handle`. The trail records the refusal under the route's action with
+caller `status-reader` and a fixed reason; no secret is ever logged. Not editable from the
+settings page; changing it needs a restart.

@@ -274,7 +274,7 @@ func TestARefusedBodyStillEmitsExactlyOneAuditRecord(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/sessions", bytes.NewReader(body))
 	signRequest(t, req, body, testTime)
 	answer := httptest.NewRecorder()
-	s.authenticate(audit.ActionSessionCreate, handler).ServeHTTP(answer, req)
+	s.authenticate(audit.ActionSessionCreate, false, handler).ServeHTTP(answer, req)
 
 	if answer.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d; want %d", answer.Code, http.StatusBadRequest)
@@ -313,7 +313,7 @@ func TestAnOversizeBodyNeverReachesTheDecoder(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/sessions", bytes.NewReader(body))
 	signRequest(t, req, body, testTime)
 	answer := httptest.NewRecorder()
-	s.authenticate(audit.ActionSessionCreate, handler).ServeHTTP(answer, req)
+	s.authenticate(audit.ActionSessionCreate, false, handler).ServeHTTP(answer, req)
 
 	if reached {
 		t.Error("the handler ran on an oversize body; layer 2 must refuse it first")

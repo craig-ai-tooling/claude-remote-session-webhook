@@ -877,6 +877,7 @@ stands in for the permission prompt that is gone.
 | Variable | Required | Default | Bounds |
 |---|---|---|---|
 | `CRSW_SHARED_SECRET` | **yes** | — | The HMAC secret the API client signs with. Unset, or shorter than 32 bytes, refuses to start |
+| `CRSW_STATUS_SECRET` | no | — | A second HMAC secret for a read-only caller (id `status-reader`) whose signed requests may call `GET /status` and nothing else: every other route answers 403. At least 32 bytes and different from `shared_secret`, `dashboard_password` and `oidc_client_secret`, or the daemon refuses to start. Not editable from the settings page. Changing it needs a restart |
 | `CRSW_ALLOWED_ROOTS` | no | `$HOME/code`, with a loud banner | Colon-separated absolute directories a session may run in. An entry that is empty, relative, missing, unresolvable, or not a directory refuses |
 | `CRSW_DISCOVER_ROOTS` | no | `false` | Offer each approved root's immediate subdirectories as working-directory suggestions. Anything but a boolean refuses |
 | `CRSW_WORKDIR_SUGGESTIONS` | no | empty | Comma-separated absolute directories offered on the create form beside the roots. An entry that is empty or relative refuses; one outside the roots is offered and refused on create, because the list is a convenience and `CRSW_ALLOWED_ROOTS` is the control |
@@ -1102,7 +1103,7 @@ a promise that one is coming.) A container or a unit can therefore override one
 value without writing a file, and a stale file on a host cannot silently override
 the environment a deployment was configured with.
 
-**A file that sets `shared_secret`, `access_allowed_emails` or `dashboard_password`
+**A file that sets `shared_secret`, `status_secret`, `access_allowed_emails` or `dashboard_password`
 must be mode 0600**, and the daemon refuses to start from one any other account can
 read. That refusal fires only on a file that actually holds one of the three:
 refusing over the mode of a file holding nothing but `allowed_roots` would demand a

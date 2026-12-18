@@ -192,6 +192,7 @@ func RetiredKeys() map[string]string {
 func Vars() []string {
 	return []string{
 		EnvSharedSecret,
+		EnvStatusSecret,
 		EnvAllowedRoots,
 		EnvDiscoverRoots,
 		EnvWorkdirSuggestions,
