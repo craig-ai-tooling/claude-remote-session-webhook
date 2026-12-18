@@ -633,6 +633,8 @@ func secretConfigured(cfg *config.Config, name string) (configured, known bool) 
 	switch name {
 	case config.EnvSharedSecret:
 		return len(cfg.SharedSecret) > 0, true
+	case config.EnvStatusSecret:
+		return len(cfg.StatusSecret) > 0, true
 	case config.EnvAccessAllowedEmails:
 		return len(cfg.AccessAllowedEmails) > 0, true
 	case config.EnvDashboardPassword:
@@ -761,7 +763,7 @@ func settingSectionOf(key string) string {
 	switch key {
 	case "listen",
 		"access_enabled", "access_team_domain", "access_aud", "access_allowed_emails",
-		"dashboard_password", "shared_secret",
+		"dashboard_password", "shared_secret", "status_secret",
 		"oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_redirect_url", "oidc_name",
 		"oidc_allowed_subjects", "oidc_allowed_emails", "oidc_required_amr", "oidc_session_max":
 		return sectionNetwork

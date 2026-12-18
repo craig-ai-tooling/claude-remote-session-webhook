@@ -218,7 +218,14 @@ func SessionFrom(ctx context.Context) (session.Session, bool) {
 // record per request a property of the control flow instead of a rule four exit
 // paths have to remember — and it holds even if the handler panics, which is
 // exactly the request an operator would want a record of.
-func (s *Server) authenticate(action audit.Action, next http.Handler) http.Handler {
+//
+// statusReaderMay is whether the read-only status key may use this route. It is
+// decided at the single place a route reaches the mux, from the route itself,
+// so a route added later is closed to that key until someone says otherwise.
+// The scope check runs after the signature (a forged request is still 401) and
+// before anything else, so a refused reader reaches no handler, no resolver and
+// no rate limiter, and ClaimPending is unreachable to it.
+func (s *Server) authenticate(action audit.Action, statusReaderMay bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Deny is the starting decision, so a path that never reaches a verdict
 		// records a refusal rather than an approval.
@@ -242,6 +249,11 @@ func (s *Server) authenticate(action audit.Action, next http.Handler) http.Handl
 		}
 
 		ra.rec.Caller = string(caller.ID)
+		if caller.StatusOnly() && !statusReaderMay {
+			ra.rec.Reason = reasonScopeStatusOnly
+			s.writeForbidden(w)
+			return
+		}
 		ra.rec.Decision = audit.Allow
 
 		ctx := context.WithValue(r.Context(), callerContextKey, caller)
@@ -362,6 +374,22 @@ func (s *Server) refuseSession(w http.ResponseWriter, r *http.Request, reason er
 	w.WriteHeader(http.StatusNotFound)
 	if _, err := w.Write(bodyNotFound); err != nil {
 		s.report(fmt.Errorf("write the not-found response: %w", err))
+	}
+}
+
+// reasonScopeStatusOnly is the trail's account of a read-only key used on a
+// route it may not reach. A fixed string authored here (FR-042).
+const reasonScopeStatusOnly = "the read-only status key may call GET /status only"
+
+// bodyForbidden is the scope denial: the signature was good, the route is not
+// one this key may use.
+var bodyForbidden = []byte(`{"error":"forbidden"}`)
+
+func (s *Server) writeForbidden(w http.ResponseWriter) {
+	w.Header().Set(headerContentType, contentTypeJSON)
+	w.WriteHeader(http.StatusForbidden)
+	if _, err := w.Write(bodyForbidden); err != nil {
+		s.report(fmt.Errorf("write the forbidden response: %w", err))
 	}
 }
 

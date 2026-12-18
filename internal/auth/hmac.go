@@ -95,10 +95,12 @@ var errUnsignable = errors.New("request signature could not be computed")
 // Authenticator verifies request signatures. It holds no per-request state and
 // is safe for concurrent use by every handler.
 type Authenticator struct {
-	secret  []byte
-	maxBody int64
-	clock   Clock
-	replay  *replayCache
+	secret []byte
+	// statusSecret is the optional read-only key; nil when none is configured.
+	statusSecret []byte
+	maxBody      int64
+	clock        Clock
+	replay       *replayCache
 }
 
 // New builds an Authenticator on the host's clock. This is the constructor the
@@ -138,6 +140,27 @@ func NewWithClock(secret []byte, maxBody int64, clock Clock) (*Authenticator, er
 		clock:   clock,
 		replay:  newReplayCache(clock),
 	}, nil
+}
+
+// WithStatusSecret adds the read-only caller's key. It fails closed on a key
+// that would weaken the check: empty, or identical to the main secret (a
+// request signed with it would then always resolve to the operator, so the
+// scope could never apply and the two callers would be one).
+//
+// It returns a second Authenticator view sharing the replay cache and clock, not
+// a mutation, so an Authenticator in use never changes underneath a request.
+func (a *Authenticator) WithStatusSecret(secret []byte) (*Authenticator, error) {
+	if len(secret) == 0 {
+		return nil, errors.New("auth: no status secret provided; refusing to start")
+	}
+	if hmac.Equal(secret, a.secret) {
+		return nil, errors.New("auth: the status secret must differ from the shared secret; refusing to start")
+	}
+	key := make([]byte, len(secret))
+	copy(key, secret)
+	cp := *a
+	cp.statusSecret = key
+	return &cp, nil
 }
 
 // Verify checks that the request's timestamp is inside the window and that its
@@ -183,8 +206,24 @@ func (a *Authenticator) Verify(r *http.Request) (*Caller, error) {
 
 	// hmac.Equal, never ==. A byte-by-byte compare that stops at the first
 	// difference leaks the expected signature under timing (FR-009).
+	id := CallerOperator
 	if !hmac.Equal([]byte(want), []byte(signature)) {
-		return nil, deny(ErrSignatureMismatch)
+		// The read-only key, tried only after the main one fails. Which key
+		// signed a request is not a secret, so the second compare needs no
+		// constant-cost treatment; each compare is itself constant time.
+		matched := false
+		if a.statusSecret != nil {
+			alt, serr := Sign(a.statusSecret, r.Method, r.URL.EscapedPath(), timestamp, body)
+			if serr != nil {
+				return nil, deny(serr)
+			}
+			if hmac.Equal([]byte(alt), []byte(signature)) {
+				want, id, matched = alt, CallerStatusReader, true
+			}
+		}
+		if !matched {
+			return nil, deny(ErrSignatureMismatch)
+		}
 	}
 
 	// Last, and only for a signature that has already proved genuine. Observing
@@ -200,6 +239,9 @@ func (a *Authenticator) Verify(r *http.Request) (*Caller, error) {
 
 	// Derived here, from the fact that a signature over these bytes verified
 	// against the daemon's own key — never from anything in the request.
+	if id == CallerStatusReader {
+		return &Caller{ID: CallerStatusReader}, nil
+	}
 	return a.caller(), nil
 }
 

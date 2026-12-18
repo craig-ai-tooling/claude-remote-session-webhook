@@ -16,6 +16,7 @@
 package config
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +46,11 @@ import (
 // secret itself only ever exists as the []byte returned by loadSecret.
 const (
 	EnvSharedSecret = "CRSW_SHARED_SECRET" //nolint:gosec // G101: an env var name, not a credential
+
+	// EnvStatusSecret is the optional second API credential: a read-only caller
+	// whose signed requests may reach GET /status and nothing else. Absent, the
+	// daemon has one API caller exactly as before.
+	EnvStatusSecret = "CRSW_STATUS_SECRET" //nolint:gosec // G101: an env var name, not a credential
 	EnvAllowedRoots = "CRSW_ALLOWED_ROOTS"
 	EnvListen       = "CRSW_LISTEN"
 	EnvMaxSessions  = "CRSW_MAX_SESSIONS"
@@ -603,6 +609,11 @@ type Config struct {
 	// returned in an error, or echoed back — not even its length (FR-043).
 	SharedSecret []byte
 
+	// StatusSecret is the optional read-only caller's key: at least
+	// MinSecretBytes, never equal to SharedSecret, the dashboard password or the
+	// OIDC client secret. Empty means no such caller. Never logged.
+	StatusSecret []byte
+
 	Roots       []ApprovedRoot
 	Listen      string
 	MaxSessions int
@@ -919,6 +930,10 @@ func loadWith(getenv func(string) string, file *File, warn io.Writer, o loadOpti
 	if err != nil {
 		return nil, err
 	}
+	statusSecret, err := loadStatusSecret(getenv, secret)
+	if err != nil {
+		return nil, err
+	}
 	roots, err := loadRoots(getenv, warn)
 	if err != nil {
 		return nil, err
@@ -1048,8 +1063,18 @@ func loadWith(getenv func(string) string, file *File, warn io.Writer, o loadOpti
 		return nil, err
 	}
 
+	// Checked here, after the loaders for the other two have run, so that the
+	// read-only key cannot be the same bytes as a credential that opens more.
+	if len(statusSecret) > 0 {
+		if subtle.ConstantTimeCompare(statusSecret, dashboardPassword) == 1 ||
+			subtle.ConstantTimeCompare(statusSecret, oidc.clientSecret) == 1 {
+			return nil, fmt.Errorf("%s must differ from every other secret; refusing to start", EnvStatusSecret)
+		}
+	}
+
 	return &Config{
 		SharedSecret:        secret,
+		StatusSecret:        statusSecret,
 		Roots:               roots,
 		DiscoverRoots:       discoverRoots,
 		WorkdirSuggestions:  workdirSuggestions,
@@ -1650,6 +1675,24 @@ func loadSecret(getenv func(string) string) ([]byte, error) {
 	}
 	if len(v) < MinSecretBytes {
 		return nil, fmt.Errorf("%s is shorter than the required %d bytes; refusing to start", EnvSharedSecret, MinSecretBytes)
+	}
+	return []byte(v), nil
+}
+
+// loadStatusSecret loads the optional read-only key. It is held to the main
+// secret's length bar, and refused when it equals the main secret: two callers
+// sharing a key is one caller, and the read-only scope would be unreachable.
+// Errors name the variable and nothing else.
+func loadStatusSecret(getenv func(string) string, shared []byte) ([]byte, error) {
+	v := getenv(EnvStatusSecret)
+	if v == "" {
+		return nil, nil
+	}
+	if len(v) < MinSecretBytes {
+		return nil, fmt.Errorf("%s is shorter than the required %d bytes; refusing to start", EnvStatusSecret, MinSecretBytes)
+	}
+	if subtle.ConstantTimeCompare([]byte(v), shared) == 1 {
+		return nil, fmt.Errorf("%s must differ from %s; refusing to start", EnvStatusSecret, EnvSharedSecret)
 	}
 	return []byte(v), nil
 }

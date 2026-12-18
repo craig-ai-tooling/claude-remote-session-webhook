@@ -57,9 +57,16 @@ version = 1
 # authentication layer is worse than one that does not start. It is never
 # logged, returned in an error, or echoed back — not even its length. Generate
 # one with `openssl rand -hex 32`. A file setting any of the three secrets —
-# this, access_allowed_emails, dashboard_password — must be mode 0600; a file
+# this, status_secret, access_allowed_emails, dashboard_password — must be mode 0600; a file
 # holding none of them is not asked to change.
 # shared_secret = paste the output of openssl rand -hex 32 here
+
+# Optional second HMAC secret for a read-only caller: signed requests with it may
+# call GET /status and nothing else (every other route is a 403). At least 32
+# bytes, and different from shared_secret, dashboard_password and
+# oidc_client_secret, or the daemon refuses to start. Same 0600 rule as the
+# secrets above. Generate one with `openssl rand -hex 32`.
+# status_secret = paste a different openssl rand -hex 32 here
 
 
 # --- The blast radius. Read docs/security.md before widening anything here. ---

@@ -548,6 +548,11 @@ func newWithLayer1(
 	if err != nil {
 		return nil, fmt.Errorf("httpapi: build the request authenticator: %w", err)
 	}
+	if len(cfg.StatusSecret) > 0 {
+		if authn, err = authn.WithStatusSecret(cfg.StatusSecret); err != nil {
+			return nil, fmt.Errorf("httpapi: add the read-only status key: %w", err)
+		}
+	}
 	// A nil controller is refused by NewManager and a nil sink by newServer, so
 	// neither is checked twice here: an injected collaborator that is missing
 	// fails closed at the same line a production one would.
@@ -1133,7 +1138,7 @@ func (s *Server) handle(r Route, h http.HandlerFunc) error {
 		handler = s.limitCreates(handler)
 	}
 
-	s.mux.Handle(r.String(), s.authenticate(action, handler))
+	s.mux.Handle(r.String(), s.authenticate(action, r == Route{Method: http.MethodGet, Pattern: "/status"}, handler))
 	s.registered = append(s.registered, r)
 	return nil
 }

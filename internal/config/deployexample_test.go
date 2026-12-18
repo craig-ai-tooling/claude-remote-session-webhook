@@ -264,6 +264,7 @@ func TestDeployREADMERecipeStartsTheDaemon(t *testing.T) {
 func deploymentSpecific() map[string]bool {
 	return map[string]bool{
 		config.EnvSharedSecret:        true,
+		config.EnvStatusSecret:        true,
 		config.EnvAccessTeamDomain:    true,
 		config.EnvAccessAUD:           true,
 		config.EnvAccessAllowedEmails: true,

@@ -383,7 +383,7 @@ Specific to this daemon:
   only. `config.example` ships with every setting commented out, which is also what
   keeps a copy of it from being a file that holds a secret.
 - **Which keys are secret is one predicate — `config.IsSecret`** — and it is
-  `shared_secret`, `access_allowed_emails`, `dashboard_password`, `oidc_client_secret`,
+  `shared_secret`, `status_secret`, `access_allowed_emails`, `dashboard_password`, `oidc_client_secret`,
   `oidc_allowed_subjects` and `oidc_allowed_emails`. The allowlist
   is not a credential, but it names *who* may reach a daemon that runs unsandboxed
   code on this host. The password is the browser door itself on a daemon with no
