@@ -78,8 +78,8 @@ func TestLeaseOneActs(t *testing.T) {
 		t.Fatalf("create pods across both reconcilers = %d, want 1", n)
 	}
 	cancel()
-	<-done
-	<-done
+	_ = <-done // the exit error is not under test here
+	_ = <-done
 }
 
 func TestRunWithLeaseReturnsLoopError(t *testing.T) {
@@ -130,7 +130,7 @@ func TestRunWithLeaseJoinsWorkerAndKeepsLease(t *testing.T) {
 	}
 	cancel()
 	select {
-	case <-done:
+	case _ = <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunWithLease did not return")
 	}
