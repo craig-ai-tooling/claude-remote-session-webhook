@@ -410,7 +410,7 @@ func TestTheUnitReportIsReadOffTheFilesThemselves(t *testing.T) {
 			want.Path = fixture.path
 			if c.offer != nil {
 				want.Offer = fixture.unit.NewPath()
-				if err := os.WriteFile(want.Offer, c.offer, unitMode); err != nil {
+				if err := os.WriteFile(want.Offer, c.offer, unitMode); err != nil { //nolint:gosec // the fixture mirrors the production unit file mode 0644
 					t.Fatalf("write the fixture offer %s: %v", want.Offer, err)
 				}
 			}
