@@ -294,6 +294,13 @@ func (s *Supervisor) recovered(sess Session) error {
 	if err := s.mgr.store.SetRevive(sess.ID, 0, time.Time{}); err != nil {
 		return fmt.Errorf("clear the revival state of session %s: %w", sess.ID, err)
 	}
+	// The journal is told as well, or a restart puts back the count this just
+	// cleared (FR-019 forbids a restart resetting the bound; it does not ask for
+	// one to undo a reset the supervisor made).
+	sess.ReviveAttempts = 0
+	if err := s.mgr.journal.Append(reviveRecord(sess, journalRecovered)); err != nil {
+		return fmt.Errorf("journal the recovery of session %s: %w", sess.ID, err)
+	}
 	if err := s.trail.Emit(audit.Record{
 		Action:    audit.ActionSupervisorRecovered,
 		Caller:    string(sess.Owner),

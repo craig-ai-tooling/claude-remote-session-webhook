@@ -540,3 +540,112 @@ func containsString(haystack []string, needle string) bool {
 	}
 	return false
 }
+
+// TestRecoveryIsJournaled is the 2026-12-20 incident. The host rebooted three
+// times in five hours on top of one earlier loss, every revival succeeded, and
+// five sessions were marked failed anyway: the reset a recovery makes was kept
+// in memory and the journal went on holding the attempt that had worked, so
+// each restart replayed a count that had already been cleared.
+//
+// One more loss than the bound allows attempts, each followed by a recovery and
+// a restart, is the shortest run that tells a per-death bound from a lifetime
+// one.
+func TestRecoveryIsJournaled(t *testing.T) {
+	f := newManagerFixture(t)
+	j := tempJournal(t)
+	f.mgr.SetJournal(j)
+	s := revivableSession(t, f)
+
+	sweep := func(at time.Time) {
+		t.Helper()
+		sup, _ := supervisorAt(t, f, at)
+		sup.mgr.SetJournal(j)
+		if err := sup.Sweep(context.Background()); err != nil {
+			t.Fatalf("Sweep() = %v", err)
+		}
+	}
+
+	at := f.now
+	for loss := 1; loss <= maxReviveAttempts+1; loss++ {
+		at = at.Add(time.Hour)
+		f.tmux.Vanish(s.TmuxName())
+		restarted(t, &f, j, f.roots(), at)
+		if _, _, err := f.mgr.ReplayJournal(context.Background()); err != nil {
+			t.Fatalf("ReplayJournal() after loss %d = %v", loss, err)
+		}
+
+		// The first sweep builds the shell again and the second finds it healthy.
+		sweep(at)
+		sweep(at.Add(time.Minute))
+
+		got, ok := f.store.lookup(s.ID)
+		if !ok {
+			t.Fatalf("after loss %d the session is not in the store", loss)
+		}
+		if got.State == StateFailed {
+			t.Fatalf("after loss %d the session is failed; every earlier revival had succeeded, so the bound should have been clear", loss)
+		}
+		if got.ReviveAttempts != 0 {
+			t.Fatalf("after loss %d ReviveAttempts = %d, want 0 once it recovered", loss, got.ReviveAttempts)
+		}
+	}
+
+	records, _, err := j.Replay()
+	if err != nil {
+		t.Fatalf("Replay() = %v", err)
+	}
+	for _, rec := range records {
+		if rec.ID != s.ID {
+			continue
+		}
+		if rec.Event != journalRecovered || rec.Attempts != 0 {
+			t.Errorf("the journal's last word is %q with %d attempts, want %q with 0", rec.Event, rec.Attempts, journalRecovered)
+		}
+	}
+}
+
+// TestAdoptCarriesJournaledAttempts is the other half of the same bound. A
+// session that is still on the host when the daemon restarts is adopted, not
+// replayed, and adoption used to start its count at zero whatever the journal
+// said. Carrying it is what lets the next sweep either clear a stale count or
+// refuse a fourth attempt at a revival that was already spent.
+func TestAdoptCarriesJournaledAttempts(t *testing.T) {
+	f := newManagerFixture(t)
+	j := tempJournal(t)
+	f.mgr.SetJournal(j)
+	s := revivableSession(t, f)
+
+	spent := s
+	spent.ReviveAttempts = maxReviveAttempts
+	if err := j.Append(reviveRecord(spent, journalRevived)); err != nil {
+		t.Fatalf("Append() = %v", err)
+	}
+
+	at := f.now.Add(time.Minute)
+	restarted(t, &f, j, f.roots(), at)
+	got := mustAdoptOne(t, f.mgr)
+	if got.Session.ReviveAttempts != maxReviveAttempts {
+		t.Fatalf("Adopt() ReviveAttempts = %d, want the journal's %d", got.Session.ReviveAttempts, maxReviveAttempts)
+	}
+
+	// It is healthy, so the sweep records the recovery and the count is gone
+	// from the journal as well as from memory.
+	sup, sink := supervisorAt(t, f, at)
+	sup.mgr.SetJournal(j)
+	if err := sup.Sweep(context.Background()); err != nil {
+		t.Fatalf("Sweep() = %v", err)
+	}
+	if acts := trailActions(t, sink); !containsString(acts, string(audit.ActionSupervisorRecovered)) {
+		t.Errorf("trail = %v, want %s", acts, audit.ActionSupervisorRecovered)
+	}
+	if after, _ := f.store.lookup(s.ID); after.ReviveAttempts != 0 || after.State == StateFailed {
+		t.Errorf("after the sweep ReviveAttempts = %d and state = %q, want 0 and not failed", after.ReviveAttempts, after.State)
+	}
+	_, attempts, err := f.mgr.journaledOrigins()
+	if err != nil {
+		t.Fatalf("journaledOrigins() = %v", err)
+	}
+	if attempts[s.ID] != 0 {
+		t.Errorf("the journal still holds %d attempts against a session that recovered", attempts[s.ID])
+	}
+}

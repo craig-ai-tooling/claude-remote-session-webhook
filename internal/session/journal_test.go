@@ -254,6 +254,7 @@ func TestEveryRecordDescribingASessionCarriesItsName(t *testing.T) {
 		"failed record": reviveRecord(s, journalFailed),
 		"continued":     reviveRecord(s, journalContinued),
 		"mode changed":  reviveRecord(s, journalModeChanged),
+		"recovered":     reviveRecord(s, journalRecovered),
 	}
 	for label, rec := range records {
 		if rec.Name != s.Name {
