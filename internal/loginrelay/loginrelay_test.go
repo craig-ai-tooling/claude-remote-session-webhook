@@ -10,10 +10,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nctiggy/claude-remote-session-webhook/internal/claudeauth"
 	"github.com/nctiggy/claude-remote-session-webhook/internal/codexauth"
@@ -481,7 +484,26 @@ func codexBin(t *testing.T, out string, code int, redirect string) string {
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatalf("write fake codex: %v", err)
 	}
+	waitExecutable(t, path)
 	return path
+}
+
+// waitExecutable runs path until it stops failing with ETXTBSY. Tests here run
+// in parallel and fork; a child forked between WriteFile's open and close holds a
+// copy of the write descriptor until its own exec, and exec of the script fails
+// "text file busy" in that window. The window is microseconds, so a short retry
+// clears it, and the script is a harmless echo.
+func waitExecutable(t *testing.T, path string) {
+	t.Helper()
+
+	for range 200 {
+		err := exec.Command(path).Run() //nolint:gosec // path is the script this test just wrote
+		if !errors.Is(err, syscall.ETXTBSY) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("%s stayed busy", path)
 }
 
 func newCodexRelay(t *testing.T, fake *tmuxctl.Fake, command string) *loginrelay.Relay {

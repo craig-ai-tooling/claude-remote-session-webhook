@@ -116,7 +116,7 @@ func stagedCandidate(t *testing.T, binary []byte) string {
 func writeRunnable(t *testing.T, path string, body []byte) {
 	t.Helper()
 
-	if err := os.WriteFile(path, body, verifiedMode); err != nil {
+	if err := os.WriteFile(path, body, verifiedMode); err != nil { //nolint:gosec // the fixture must be executable, as the production verifiedMode is
 		t.Fatalf("write %s: %v", path, err)
 	}
 }

@@ -14,7 +14,7 @@ refusing with the uniform 401. The Home tile is a separate one-file PR in `home-
 
 ## Technical Context
 
-**Language/Version**: Go 1.26 toolchain, module `go 1.23.0` (`go.mod`)
+**Language/Version**: Go 1.27 toolchain, module `go 1.23.0` (`go.mod`)
 
 **Primary Dependencies**: standard library only. No `go.sum` (security.md §5, asserted by tests)
 
