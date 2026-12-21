@@ -40,6 +40,18 @@ const (
 	journalFailed  = "failed"
 	journalEnded   = "ended"
 
+	// journalRecovered is a revival that worked: the session is running its
+	// start command again and the count of attempts is back to zero.
+	//
+	// Without this line the reset lived only in memory. The last thing the
+	// journal said about the session was the attempt that saved it, so every
+	// restart replayed a count that had already been cleared, and the bound
+	// counted every loss in a session's lifetime rather than the attempts spent
+	// on one. On 2026-12-20 a host rebooted three times in five hours; five
+	// sessions that had each been revived successfully every time were marked
+	// failed on the fourth loss.
+	journalRecovered = "recovered"
+
 	// journalContinued is an operator pointing a running session at a different
 	// conversation (spec 013). It is recorded for the same reason a revival is:
 	// the conversation a session is having must outlive the shell it is having it

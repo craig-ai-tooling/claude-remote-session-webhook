@@ -2019,7 +2019,7 @@ func (m *Manager) Adopt(ctx context.Context) ([]AdoptedSession, error) {
 	// A journal that cannot be read costs the correction below and nothing else:
 	// every session is still adopted, on the host's clock, and the failure is
 	// reported with the rest.
-	origins, err := m.journaledOrigins()
+	origins, attempts, err := m.journaledOrigins()
 	if err != nil {
 		failures = append(failures, fmt.Errorf("read when each session was first created: %w", err))
 	}
@@ -2058,9 +2058,18 @@ func (m *Manager) Adopt(ctx context.Context) ([]AdoptedSession, error) {
 			// shell, which is the trade Principle VI never makes.
 			StartCommand: info.StartCommand,
 			CreatedAt:    earliestOrigin(info.Created, origins[id]),
-			LastActivity: now,
-			State:        StateRunning,
-			Adopted:      true,
+			// The attempts the journal still holds against this session. A
+			// daemon restarted in the middle of a revival must not start the
+			// count again (FR-019), and ReplayJournal already carries it for a
+			// session the host lost; this is the same rule for one it kept.
+			//
+			// It is also what clears a stale count. The supervisor's first sweep
+			// finds a healthy session with attempts against it and records the
+			// recovery, which is the only thing that writes the zero down.
+			ReviveAttempts: attempts[id],
+			LastActivity:   now,
+			State:          StateRunning,
+			Adopted:        true,
 			// The conversation this session is having (spec 012). Empty for one
 			// started before the option existed, and empty again for one whose
 			// option could not be believed — both mean the same thing to the
@@ -2176,19 +2185,28 @@ func (m *Manager) Adopt(ctx context.Context) ([]AdoptedSession, error) {
 //
 // An ended record carries no origin and is skipped. A manager with no journal
 // answers an empty map, and every session keeps the host's reading.
-func (m *Manager) journaledOrigins() (map[string]time.Time, error) {
+//
+// The second map is the revival attempts the journal last recorded for each of
+// the same sessions, read in the same pass because Adopt wants both and the
+// journal is one file.
+func (m *Manager) journaledOrigins() (map[string]time.Time, map[string]int, error) {
 	records, _, err := m.journal.Replay()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	origins := make(map[string]time.Time, len(records))
+	attempts := make(map[string]int, len(records))
 	for _, rec := range records {
-		if rec.Event == journalEnded || rec.Created.IsZero() {
+		if rec.Event == journalEnded {
+			continue
+		}
+		attempts[rec.ID] = rec.Attempts
+		if rec.Created.IsZero() {
 			continue
 		}
 		origins[rec.ID] = rec.Created
 	}
-	return origins, nil
+	return origins, attempts, nil
 }
 
 // earliestOrigin is the earlier of the host's reading and the journal's, so the
