@@ -177,7 +177,7 @@ jobs:
         # Pinned to a commit SHA, not a tag: a tag can be moved, which is what
         # CodeQL's actions/unpinned-tag rule is about. The tag it resolves to is
         # in the comment so a human can still read what this is.
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # v2, because the action refuses v1 outright from v7 onward:
           # "golangci-lint v1 is not supported by golangci-lint-action >= v7".
@@ -244,7 +244,7 @@ jobs:
         if: steps.k8s.outputs.present == 'true'
         # Same pinned action and version as Lint above; the config is found by walking
         # up from k8s/ to the root .golangci.yml, so the two modules share one rule set.
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.16.0
           working-directory: k8s
