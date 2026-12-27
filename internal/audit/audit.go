@@ -91,6 +91,10 @@ const (
 	// is its own name because it is about no session and no caller's fleet.
 	ActionHostStatus Action = "host.status"
 
+	// ActionHostSessions is GET /status/sessions: the read-only list of the
+	// operator's sessions. Apart from host.status because this one names them.
+	ActionHostSessions Action = "host.sessions"
+
 	// ActionUnknownRoute names a request that matched no route in the contract —
 	// a path that does not exist, or a method the path does not answer. It exists
 	// so that "one record per request" (FR-041) means every request and not every

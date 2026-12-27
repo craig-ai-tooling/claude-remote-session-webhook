@@ -60,7 +60,7 @@ StandardError=journal
 #     printf 'CRSW_ACCESS_AUD=%s\n'         '<the Access application AUD tag>'
 #     printf 'CRSW_ACCESS_ALLOWED_EMAILS=%s\n' '<you@example.com>'
 #   ) > ~/.config/crswd/env
-# An optional read-only caller (signed requests may call GET /status only) adds one
+# An optional read-only caller (signed requests may call GET /status and GET /status/sessions only) adds one
 # more line to that same environment file: CRSW_STATUS_SECRET, a value from
 # `openssl rand -hex 32` that differs from CRSW_SHARED_SECRET.
 #

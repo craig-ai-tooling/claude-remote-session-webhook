@@ -641,6 +641,7 @@ var wantActions = map[Route]string{
 	{http.MethodPost, "/sessions/{id}/prompt"}: "session.prompt",
 	{http.MethodGet, "/sessions/{id}/output"}:  "session.output",
 	{http.MethodGet, "/status"}:                "host.status",
+	{http.MethodGet, "/status/sessions"}:       "host.sessions",
 }
 
 // TestEveryContractRouteHasAnAuditAction is what makes "one record per request"

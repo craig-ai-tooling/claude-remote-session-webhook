@@ -71,13 +71,13 @@ func TestStatusReaderMayReadStatus(t *testing.T) {
 }
 
 // TestStatusReaderIsForbiddenEverywhereElse sweeps the real router: every route
-// but GET /status is a 403 for the reader key, with a valid signature, and the
+// but the two status reads is a 403 for the reader key, with a valid signature, and the
 // handler behind it never runs.
 func TestStatusReaderIsForbiddenEverywhereElse(t *testing.T) {
 	t.Parallel()
 	s := newReaderServer(t)
 	for i, route := range s.Routes() {
-		if route == statusRoute {
+		if route == statusRoute || route == statusSessionsRoute {
 			continue
 		}
 		path := pathFor(route)

@@ -1,18 +1,19 @@
 package httpapi
 
-// status.go is GET /status on the signed API door: one host-wide, read-only answer
-// to "is this daemon healthy enough to hand work to".
+// status.go holds the two read-only routes on the signed API door: GET /status,
+// one host-wide answer to "is this daemon healthy enough to hand work to", and
+// GET /status/sessions, the operator's sessions named and nothing more.
 //
-// # What it must never carry
+// # What GET /status must never carry
 //
 // Counts and words, nothing else. No session id, token, name, work directory or
 // prompt, and no account, path or CLI output in a login's detail. It is host-wide
 // where GET /sessions is scoped to the caller, which is safe only because a count
 // names nobody.
 //
-// # What it must never do
+// # What neither may ever do
 //
-// Change anything. It does not call ClaimPending (listing does, and that mints
+// Change anything. Neither does not call ClaimPending (listing does, and that mints
 // credentials), captures no pane, and asks about a login only through
 // authStateCached, which shares the header pill's 60 second cache, so a poller
 // costs at most one `auth status` exec a minute per harness.
@@ -20,6 +21,7 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/nctiggy/claude-remote-session-webhook/internal/auth"
 	"github.com/nctiggy/claude-remote-session-webhook/internal/buildinfo"
 	"github.com/nctiggy/claude-remote-session-webhook/internal/harness"
 	"github.com/nctiggy/claude-remote-session-webhook/internal/session"
@@ -107,4 +109,45 @@ func (s *Server) hostStatus(w http.ResponseWriter, r *http.Request) {
 		Overall: overall,
 		Version: buildinfo.Version,
 	})
+}
+
+// statusSession is one session as GET /status/sessions describes it. It is its
+// own type, not sessionEntry with fields left empty: the key that reads it must
+// never be handed a token, a work directory, a command, a prompt or output, and
+// a type with no such field cannot grow one by accident.
+type statusSession struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	Harness   string `json:"harness"`
+	CreatedAt string `json:"created_at"`
+}
+
+type statusSessionsResponse struct {
+	Sessions []statusSession `json:"sessions"`
+}
+
+// hostSessions serves GET /status/sessions.
+//
+// The owner is named here and not taken from the request: the read-only caller
+// owns nothing, and this answers about the operator's sessions whichever key
+// asked.
+func (s *Server) hostSessions(w http.ResponseWriter, r *http.Request) {
+	owned := s.sessions.List(auth.CallerOperator)
+
+	entries := make([]statusSession, 0, len(owned))
+	for _, one := range owned {
+		// entryFor decides what a harness and a timestamp look like, so this
+		// route and the full list cannot describe one session two ways.
+		full := entryFor(one, s.sessions.SpecOf(one).Name)
+		entries = append(entries, statusSession{
+			ID:        full.ID,
+			Name:      full.Name,
+			State:     full.State,
+			Harness:   full.Harness,
+			CreatedAt: full.CreatedAt,
+		})
+	}
+
+	s.writeJSON(w, r, http.StatusOK, statusSessionsResponse{Sessions: entries})
 }
