@@ -108,6 +108,14 @@ var routes = []Route{
 	{http.MethodPost, "/sessions/{id}/prompt"},
 	{http.MethodGet, "/sessions/{id}/output"},
 	{http.MethodGet, "/status"},
+	{http.MethodGet, "/status/sessions"},
+}
+
+// statusReaderRoutes is everything the read-only status key may call. A route is
+// closed to that key unless it is named here.
+var statusReaderRoutes = map[Route]bool{
+	{http.MethodGet, "/status"}:          true,
+	{http.MethodGet, "/status/sessions"}: true,
 }
 
 // Server is the wiring: the mux, the timeouts, and the loopback listener. It
@@ -1103,6 +1111,8 @@ func (s *Server) handlerFor(r Route) http.HandlerFunc {
 		return s.sessionOutput
 	case Route{Method: http.MethodGet, Pattern: "/status"}:
 		return s.hostStatus
+	case Route{Method: http.MethodGet, Pattern: "/status/sessions"}:
+		return s.hostSessions
 	default:
 		return s.notImplemented
 	}
@@ -1138,7 +1148,7 @@ func (s *Server) handle(r Route, h http.HandlerFunc) error {
 		handler = s.limitCreates(handler)
 	}
 
-	s.mux.Handle(r.String(), s.authenticate(action, r == Route{Method: http.MethodGet, Pattern: "/status"}, handler))
+	s.mux.Handle(r.String(), s.authenticate(action, statusReaderRoutes[r], handler))
 	s.registered = append(s.registered, r)
 	return nil
 }

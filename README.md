@@ -877,7 +877,7 @@ stands in for the permission prompt that is gone.
 | Variable | Required | Default | Bounds |
 |---|---|---|---|
 | `CRSW_SHARED_SECRET` | **yes** | — | The HMAC secret the API client signs with. Unset, or shorter than 32 bytes, refuses to start |
-| `CRSW_STATUS_SECRET` | no | — | A second HMAC secret for a read-only caller (id `status-reader`) whose signed requests may call `GET /status` and nothing else: every other route answers 403. At least 32 bytes and different from `shared_secret`, `dashboard_password` and `oidc_client_secret`, or the daemon refuses to start. Not editable from the settings page. Changing it needs a restart |
+| `CRSW_STATUS_SECRET` | no | — | A second HMAC secret for a read-only caller (id `status-reader`) whose signed requests may call `GET /status` and `GET /status/sessions` and nothing else: every other route answers 403. `/status/sessions` shows this key each session's name. At least 32 bytes and different from `shared_secret`, `dashboard_password` and `oidc_client_secret`, or the daemon refuses to start. Not editable from the settings page. Changing it needs a restart |
 | `CRSW_ALLOWED_ROOTS` | no | `$HOME/code`, with a loud banner | Colon-separated absolute directories a session may run in. An entry that is empty, relative, missing, unresolvable, or not a directory refuses |
 | `CRSW_DISCOVER_ROOTS` | no | `false` | Offer each approved root's immediate subdirectories as working-directory suggestions. Anything but a boolean refuses |
 | `CRSW_WORKDIR_SUGGESTIONS` | no | empty | Comma-separated absolute directories offered on the create form beside the roots. An entry that is empty or relative refuses; one outside the roots is offered and refused on create, because the list is a convenience and `CRSW_ALLOWED_ROOTS` is the control |
@@ -1214,7 +1214,7 @@ service token and the policy naming it are steps 7 and 8 of
 there is no edge, so the signature is the whole of it. `deploy/crswd-api` is the
 client, and it is a shell script so that reading it is the documentation.
 
-**`GET /status`** is the one host-wide, read-only route on this door, signed like the
+**`GET /status`** is a host-wide, read-only route on this door, signed like the
 rest and audited as `host.status`. Unlike `GET /sessions` it is not scoped to the
 caller and it changes nothing: it claims no adopted session's token and captures no
 pane. It names no session, only counts:
@@ -1231,6 +1231,21 @@ to offer it. Logins are read through the same 60 second cache as the dashboard's
 auth pill, so polling costs at most one `auth status` exec a minute. `idle` is
 always 0 (the idle state was withdrawn) and `needs_auth` is read from the session
 record, not from a pane, so it is 0 today; `total` counts every session.
+
+**`GET /status/sessions`** is the other one: the operator's sessions, whichever key
+asks, audited as `host.sessions`. It claims no adopted session's token, captures no
+pane and changes nothing. Each entry has these five fields and no others, so no
+token, work directory, command, prompt, output or URL:
+
+```json
+{"sessions":[{"id":"<session id>","name":"<name>","state":"running",
+              "harness":"claude","created_at":"<RFC 3339 time>"}]}
+```
+
+`state` is the daemon's record (`starting`, `running`, `failed` and so on), not a
+reading of the pane, so it cannot say whether a session is waiting for you.
+`harness` is `""` for a start command the daemon cannot place. A `name` is free
+text somebody typed: treat it as private and as untrusted when you render it.
 
 ---
 

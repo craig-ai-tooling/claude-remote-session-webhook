@@ -75,6 +75,7 @@ func TestNewRegistersExactlyTheContractRoutes(t *testing.T) {
 		{"POST", "/sessions/{id}/prompt"},
 		{"GET", "/sessions/{id}/output"},
 		{"GET", "/status"},
+		{"GET", "/status/sessions"},
 	}
 
 	got := newTestServer(t, loopbackListen).Routes()
@@ -1579,6 +1580,13 @@ var frozenAnswers = map[Route]frozenAnswer{
 			return `{"sessions":{"running":1,"idle":0,"needs_auth":0,"total":1},` +
 				`"logins":[{"name":"claude","status":"unknown","detail":"could not check"}],` +
 				`"overall":"attention","version":"dev"}`
+		},
+	},
+	{Method: http.MethodGet, Pattern: "/status/sessions"}: {
+		status: http.StatusOK,
+		body: func(sessionFixture) string {
+			return `{"sessions":[{"id":"` + frozenSessionID + `","name":"` + frozenName +
+				`","state":"running","harness":"claude","created_at":"` + frozenCreatedAt + `"}]}`
 		},
 	},
 }

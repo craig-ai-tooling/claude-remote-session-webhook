@@ -62,7 +62,7 @@ version = 1
 # shared_secret = paste the output of openssl rand -hex 32 here
 
 # Optional second HMAC secret for a read-only caller: signed requests with it may
-# call GET /status and nothing else (every other route is a 403). At least 32
+# call GET /status and GET /status/sessions (which shows it session names) and nothing else (every other route is a 403). At least 32
 # bytes, and different from shared_secret, dashboard_password and
 # oidc_client_secret, or the daemon refuses to start. Same 0600 rule as the
 # secrets above. Generate one with `openssl rand -hex 32`.
