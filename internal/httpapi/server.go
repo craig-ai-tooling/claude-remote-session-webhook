@@ -1041,6 +1041,10 @@ func newServer(
 // win for the methods they serve — which is what keeps this change off the API
 // door entirely.
 func (s *Server) handleUnrouted() {
+	// ServeMux serves HEAD from a GET registration. The session list is GET only,
+	// so HEAD is claimed here and answered like any other method it lacks.
+	s.handleBrowser("HEAD /status/sessions", audit.ActionUnknownRoute, s.notFound)
+
 	seen := map[string]bool{"/": true}
 	s.handleBrowser("/", audit.ActionUnknownRoute, s.notFound)
 	for _, r := range routes {

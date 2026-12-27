@@ -110,7 +110,7 @@ func TestStatusSessionsRefusesWhatIsNotASignedGET(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("unsigned = %d; want 401", rec.Code)
 	}
-	for i, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+	for i, m := range []string{http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		rec := readerCall(t, s, m, "/status/sessions", nil, testTime.Add(time.Duration(i)*time.Second))
 		if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), `"sessions"`) {
 			t.Errorf("%s = %d %s; want a refusal", m, rec.Code, rec.Body.String())
